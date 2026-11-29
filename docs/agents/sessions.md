@@ -47,7 +47,8 @@
 ## Fork 与交接
 
 - Fork 只调用后端原生能力；没有原生 Fork 时禁用并解释（`capabilities.fork`）。
-- Fork 不自动创建 Git worktree；群组的独立 worktree 是另一条路径（`server/worktrees.ts`）。
+- Fork 不自动创建 Git worktree；项目的独立 worktree 是另一条路径（`server/worktrees.ts`、`server/worktree-placement.ts`）。
+- 工作树可以被多个会话共享：创建会话时 `placement: 'directory'` 且 `cwd` 落在同项目某个工作树目录内，就继承那份 `worktree` 记录（`worktreeContaining`）。`worktree/remove` 因此作用于整个工作树：任一占用者在运行就拒绝，否则全部归档。命名：`worktreeName` 给出时分支是 `dili/<项目>/<名称>`，与本地分支重名自动加 `-2`；否则沿用 `<成员>-<id6>`。
 - Claude 图形 Fork 在第一次输入前没有独立历史文件，使用 `claudeUnwritten` 保留 bootstrap；不要因为“读不到历史”就判定失败。
 - 交接（`/api/sessions/:id/handoff`）只创建目标会话和剪贴板文本，不自动发送。
 

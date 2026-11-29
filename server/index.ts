@@ -57,6 +57,7 @@ import { ClaudeChatBridge, probeClaudeModels } from './claude-chat.ts';
 import { TopicMirror } from './topic-mirror.ts';
 import { CLAUDE_ALLOWED_TOOLS, McpTokens, claudeMcpConfig, createMcpHandler } from './mcp.ts';
 import { Coordinator } from './coordinator.ts';
+import { worktreeBranch, worktreeContaining } from './worktree-placement.ts';
 import { CoordinatorConfig, parseCoordinatorSettings } from './coordinator-config.ts';
 import { ImHub, type ImBinding } from './im/hub.ts';
 import { FeishuChannel, type FeishuCredentials } from './im/feishu.ts';
@@ -64,7 +65,7 @@ import { WeixinChannel, type WeixinAccount } from './im/weixin.ts';
 import type { ImChannelState, ImStatus } from '../shared/im.ts';
 import { forkTitle } from '../shared/topic-names.ts';
 import { GroupReplies } from './group-replies.ts';
-import { createWorktree, mergeWorktree, removeWorktree, worktreeStatus } from './worktrees.ts';
+import { createWorktree, localBranches, mergeWorktree, removeWorktree, repositoryOf, worktreeStatus } from './worktrees.ts';
 import { sameDirectory } from './paths.ts';
 import { DeliveryNotAcceptedError, sendDelivery } from './delivery.ts';
 import { StatePublisher } from './state.ts';
@@ -1163,12 +1164,16 @@ function claudeSettingsInput(value: unknown): NativeSettings | undefined {
 }
 /** Where a new or forked group member works: the group workspace, a directory
  * the user picked (or the fork source's), or an isolated worktree of the group repository. */
-async function memberPlacement(targetGroup: string | null, value: unknown, member: string, chosen?: string): Promise<{ cwd: string; worktree?: MemberWorktree }> {
+async function memberPlacement(targetGroup: string | null, value: unknown, member: string, chosen?: string, worktreeName?: unknown): Promise<{ cwd: string; worktree?: MemberWorktree }> {
   const placement = value ?? (targetGroup && !chosen ? 'group' : 'directory');
   if (!['group', 'directory', 'worktree'].includes(String(placement))) fail('成员工作位置无效');
   const group = targetGroup ? store.group(targetGroup) : undefined;
   if (placement === 'directory') {
     const cwd = chosen ?? fail('请选择工作目录');
+    // A directory inside a sibling's worktree joins that worktree (Orca: several
+    // sessions in one worktree); the worktree is one unit of work, not one session.
+    const shared = group ? worktreeContaining(cwd, store.sessions().filter(item => item.groupId === group.id && !item.archived)) : undefined;
+    if (shared) return { cwd, worktree: shared };
     // A group's first member defines the shared workspace when none was chosen.
     if (group && !group.workspace) store.updateGroup(group.id, { workspace: cwd });
     return { cwd };
@@ -1177,7 +1182,11 @@ async function memberPlacement(targetGroup: string | null, value: unknown, membe
   const workspace = group!.workspace ? directory(group!.workspace) : chosen ?? fail('请先在群设置中选择群工作区');
   if (placement === 'group') return { cwd: workspace };
   if (demo) fail('演示模式不创建 Git 工作树');
-  return createWorktree({ dataDir, workspace, group: group!.title, member, id: randomUUID() });
+  if (worktreeName !== undefined && worktreeName !== null && (typeof worktreeName !== 'string' || worktreeName.length > 80)) fail('工作树名称无效');
+  const id = randomUUID();
+  const repo = await repositoryOf(workspace);
+  const taken = repo ? await localBranches(repo.root) : [];
+  return createWorktree({ dataDir, workspace, group: group!.title, member, id, branch: worktreeBranch(group!.title, typeof worktreeName === 'string' ? worktreeName : undefined, member, id, taken) });
 }
 app.post('/api/sessions', async (req, res) => { res.status(201).json(await createContact(req.body)); });
 /** Creates a contact (optionally a group or topic member) from a request body. */
@@ -1187,7 +1196,7 @@ async function createContact(body: Record<string, unknown>): Promise<Session> {
   const nativeSettings = id === 'claude' ? claudeSettingsInput(req.body.nativeSettings) : undefined;
   const targetGroup = groupId(req.body.groupId);
   const title = text(req.body.title, '名称');
-  const placed = await memberPlacement(targetGroup, req.body.placement, title, req.body.cwd ? directory(req.body.cwd) : undefined);
+  const placed = await memberPlacement(targetGroup, req.body.placement, title, req.body.cwd ? directory(req.body.cwd) : undefined, req.body.worktreeName);
   const wantedMode = executionMode(req.body.executionMode);
   if (id === 'dsh' && wantedMode === 'auto') fail('DeepSeek Harness 没有原生 Auto 权限预设，请使用原生默认权限');
   const item = store.addSession({ backend: id, title, cwd: placed.cwd, ...(placed.worktree ? { worktree: placed.worktree } : {}), groupId: targetGroup, executionMode: wantedMode, ...(nativeSettings ? { nativeSettings } : {}) });
@@ -1670,10 +1679,17 @@ app.post('/api/sessions/:id/worktree/merge', async (req, res) => {
 /** Finishing a worktree member: archive it and remove the directory; the branch stays. */
 app.post('/api/sessions/:id/worktree/remove', async (req, res) => {
   const { item, worktree } = memberWorktree(String(req.params.id));
-  if (item.running || starting.has(item.id)) fail('请先停止这个成员，再清理工作树');
+  // Every session in this worktree goes with it: the directory is shared.
+  const occupants = store.sessions().filter(other => !other.archived && other.worktree?.path === worktree.path);
+  const busy = occupants.find(other => other.running || starting.has(other.id));
+  if (busy) fail(busy.id === item.id ? '请先停止这个成员，再清理工作树' : `请先停止 ${busy.title}，它也在这个工作树里工作`);
   await removeWorktree(worktree);
-  const updated = store.updateSession(item.id, { archived: true, worktree: undefined, statusDetail: `工作树已清理，分支 ${worktree.branch} 保留` });
-  store.activity(item.id, 'worktree', `已清理工作树，保留分支 ${worktree.branch}`); broadcast(); res.json(updated);
+  let updated = item;
+  for (const other of occupants) {
+    updated = store.updateSession(other.id, { archived: true, worktree: undefined, statusDetail: `工作树已清理，分支 ${worktree.branch} 保留` });
+    store.activity(other.id, 'worktree', `已清理工作树，保留分支 ${worktree.branch}`);
+  }
+  broadcast(); res.json(store.session(item.id) ?? updated);
 });
 app.post('/api/groups', (req, res) => {
   const created = store.addGroup(text(req.body.title, '项目名称'), text(req.body.goal ?? '', '项目说明', 30_000, false));

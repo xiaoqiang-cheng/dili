@@ -140,7 +140,7 @@
 .topic-member-report.succeeded { color: var(--success-text, #2f9e5b); }
 .topic-member-report.failed { color: var(--danger, #d64545); }
 /* Project tree rows. */
-.topic-worktree-head { display: flex; align-items: center; gap: 4px; margin: 4px 0 0 18px; color: var(--faint); font-size: 11px; }
+.topic-worktree-head { display: flex; align-items: center; gap: 5px; }
 .topic-session-row { display: flex; align-items: center; }
 .topic-session-row > button:first-child { flex: 1; }
 .topic-session-state { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
@@ -164,8 +164,7 @@
 /* Project tree: a quieter, tighter layout. */
 .topic-project { padding-bottom: 6px; }
 .topic-project + .topic-project { margin-top: 4px; border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent); padding-top: 6px; }
-.topic-project.no-root .topic-worktree-head { display: flex; align-items: center; gap: 4px; margin: 3px 0 0 32px; color: var(--faint); font-size: 11px; }
-/* The project row is the contact: it wears its 嘀哩's avatar. */
+.topic-project.no-root /* The project row is the contact: it wears its 嘀哩's avatar. */
 .topic-project > .topic-channel-main .coordinator-avatar.small { width: 20px; height: 20px; border-radius: 6px; font-size: 11px; }
 .topic-row-note { margin-left: auto; max-width: 42%; overflow: hidden; color: var(--faint); font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; }
 .topic-session-row .topic-channel-unread { margin-left: 4px; }
@@ -216,3 +215,34 @@
 /* Placement choice when creating a session inside a project. */
 .topic-placement-field { display: grid; gap: 6px; }
 .topic-placement-field .form-note { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Session rows as contact cards: avatar, title + last line, time, state. */
+.topic-project .topic-channel-members, .topic-scratch .topic-channel-members { display: grid; gap: 1px; }
+.topic-session-row > button:first-child { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; grid-template-rows: auto auto; column-gap: 9px; row-gap: 1px; align-items: center; height: auto; min-height: 46px; padding: 5px 6px 5px 6px; color: var(--text); }
+.topic-session-row .topic-session-avatar { position: relative; grid-row: 1 / span 2; }
+.topic-session-row .topic-session-avatar .backend-avatar.small { width: 30px; height: 30px; border-radius: 8px; font-size: 16px; }
+.topic-session-row .topic-session-avatar .topic-channel-unread { position: absolute; top: -5px; right: -6px; border: 2px solid var(--contacts-bg, var(--bg)); box-sizing: content-box; margin: 0; }
+.topic-session-row .topic-channel-member-name { grid-column: 2; grid-row: 1; font-size: 13px; font-weight: 500; line-height: 18px; }
+.topic-session-row.unread .topic-channel-member-name { font-weight: 700; }
+.topic-session-row .topic-session-line { grid-column: 2; grid-row: 2; overflow: hidden; color: var(--faint); font-size: 11.5px; line-height: 15px; text-overflow: ellipsis; white-space: nowrap; }
+.topic-session-row .topic-session-line .status-badge { transform: scale(.9); transform-origin: left; vertical-align: top; }
+.topic-session-row .topic-session-time { grid-column: 3; grid-row: 1; color: var(--faint); font-size: 10.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.topic-session-row .topic-session-state { grid-column: 3; grid-row: 2; justify-self: end; }
+.topic-session-row .topic-row-menu { align-self: center; }
+.topic-session-row > button:first-child:hover, .topic-session-row.active > button:first-child { background: var(--hover); }
+.topic-session-row.active > button:first-child { background: var(--selected-bg); }
+/* Worktree rows: a unit of work under the project, with its own + and menu. */
+.topic-worktree { margin: 4px 0 0 24px; }
+.topic-worktree-row { display: flex; align-items: center; gap: 2px; }
+.topic-worktree-head { flex: 1; min-width: 0; height: 26px; margin: 0; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; font-weight: 600; text-align: left; cursor: pointer; }
+.topic-worktree-head:hover { background: var(--hover); color: var(--text); }
+.topic-worktree-head .topic-worktree-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topic-worktree-head small { margin-left: auto; color: var(--faint); font-weight: 400; }
+.topic-worktree-row > .icon-button { width: 24px; height: 24px; opacity: 0; }
+.topic-worktree-row:hover > .icon-button, .topic-worktree-row:focus-within > .icon-button, .topic-worktree-row .topic-row-menu.open > .icon-button { opacity: 1; }
+.topic-worktree-row .topic-row-menu > .icon-button { opacity: 0; }
+.topic-worktree-row:hover .topic-row-menu > .icon-button, .topic-worktree-row:focus-within .topic-row-menu > .icon-button { opacity: 1; }
+@media (pointer: coarse) { .topic-worktree-row > .icon-button, .topic-worktree-row .topic-row-menu > .icon-button { opacity: .7; } }
+.topic-worktree .topic-channel-members { margin-left: 0 !important; }
+.topic-project-add { position: relative; }
+.topic-project-add .dropdown-menu { top: 26px; right: 0; width: 170px; }

@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Ellipsis, FolderGit2, FolderKanban, FolderMinus, GitFork, LoaderCircle, Pencil, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Ellipsis, FileDiff, FolderGit2, FolderKanban, FolderMinus, GitFork, GitMerge, LoaderCircle, MessageSquare, Pencil, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react';
 import type { AppState, Backend, CoordinatorInfo, CoordinatorSource, Group, GroupMessage, Session } from '../shared/types';
 import { projectCoordinator } from '../shared/coordinator-model';
 import CoordinatorAvatar from './CoordinatorAvatar';
 import { api } from './api';
-import { BACKEND, BackendAvatar } from './App';
+import { BACKEND, BackendAvatar, STATUS } from './App';
+import { relativeTime } from './format';
 import DirectoryField from './DirectoryField';
 import ModalShell from './Modal';
 import { t } from '../shared/i18n';
@@ -30,10 +31,20 @@ function sessionState(session: Session): 'running' | 'waiting' | 'error' | 'done
 export interface SessionActions {
   createSession: (topic: Group) => void; renameSession: (session: Session) => void; forkSession: (session: Session) => void; canFork: (session: Session) => boolean;
   unassign: (session: Session) => void; archiveSession: (session: Session) => void;
+  /** Orca-style worktrees: a named unit of work under the project that several sessions can share. */
+  createWorktree: (topic: Group) => void; joinWorktree: (topic: Group, inside: Session) => void; openWorktree: (inside: Session) => void;
+  mergeWorktree: (inside: Session) => void; removeWorktree: (inside: Session, count: number) => void;
 }
 
+/** The second line of a session row: what it is doing, or what you last asked. */
+function sessionLine(session: Session): ReactNode {
+  if (session.status !== 'idle' && session.status !== 'stopped') return <><span className={`status-badge ${STATUS[session.status].className}`}>{STATUS[session.status].label}</span>{session.statusDetail ? ` ${session.statusDetail}` : ''}</>;
+  return session.lastUserInput || session.statusDetail || (session.nativeSessionId ? t('topic.sessionReady') : t('topic.sessionNew'));
+}
+const worktreeName = (branch: string) => { const parts = branch.split('/'); return parts.length >= 3 && parts[0] === 'dili' ? parts.slice(2).join('/') : branch; };
+
 /** A row's "…" menu: the same actions as the session card, in the tree. */
-function RowMenu({ label, items }: { label: string; items: { label: string; icon: ReactNode; onSelect: () => void; disabled?: boolean; title?: string }[] }) {
+function RowMenu({ label, icon, items }: { label: string; icon?: ReactNode; items: { label: string; icon: ReactNode; onSelect: () => void; disabled?: boolean; title?: string }[] }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLSpanElement>(null);
   useEffect(() => {
@@ -44,7 +55,7 @@ function RowMenu({ label, items }: { label: string; items: { label: string; icon
     return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', key); };
   }, [open]);
   return <span className={`topic-row-menu${open ? ' open' : ''}`} ref={anchor}>
-    <button className="icon-button" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)}><Ellipsis size={14} /></button>
+    <button className="icon-button" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)}>{icon ?? <Ellipsis size={14} />}</button>
     {open && <div className="dropdown-menu" role="menu">{items.map(item => <button key={item.label} role="menuitem" disabled={item.disabled} title={item.title} onClick={() => { setOpen(false); item.onSelect(); }}>{item.icon}{item.label}</button>)}</div>}
   </span>;
 }
@@ -79,8 +90,15 @@ export function TopicList({ topics, sessions, coordinator, activeId, query, open
   ]} />;
   const sessionRow = (session: Session) => {
     const state = sessionState(session);
-    return <li key={session.id} className="topic-session-row">
-      <button onClick={() => openSession(session)} title={session.report ? `${t(session.report.outcome === 'succeeded' ? 'topic.reportDone' : 'topic.reportFailed')}：${session.report.summary.slice(0, 120)}` : t('topic.openSession', { name: session.title })}><BackendAvatar backend={session.backend} small /><span className="topic-channel-member-name">{session.title}</span>{state !== 'idle' && <i className={`topic-session-state ${state}`} aria-label={state === 'running' ? t('topic.working') : undefined} />}{!!session.unread && state === 'waiting' && <b className="topic-channel-unread">{session.unread > 99 ? '99+' : session.unread}</b>}</button>{rowMenu(session, true)}
+    const unread = session.unread > 0;
+    return <li key={session.id} className={`topic-session-row${unread ? ' unread' : ''}`}>
+      <button onClick={() => openSession(session)} title={session.report ? `${t(session.report.outcome === 'succeeded' ? 'topic.reportDone' : 'topic.reportFailed')}：${session.report.summary.slice(0, 120)}` : t('topic.openSession', { name: session.title })}>
+        <span className="topic-session-avatar"><BackendAvatar backend={session.backend} small />{unread && <b className="topic-channel-unread" aria-label={t('topic.newReplies', { count: session.unread })}>{session.unread > 99 ? '99+' : session.unread}</b>}</span>
+        <span className="topic-channel-member-name">{session.title}</span>
+        <time className="topic-session-time" dateTime={session.lastActivity}>{relativeTime(session.lastActivity)}</time>
+        <span className="topic-session-line">{sessionLine(session)}</span>
+        {state !== 'idle' && <i className={`topic-session-state ${state}`} aria-label={t(`topic.state.${state}`)} />}
+      </button>{rowMenu(session, true)}
     </li>;
   };
 
@@ -112,22 +130,50 @@ export function TopicList({ topics, sessions, coordinator, activeId, query, open
             {!!topic.unread && <b className="topic-channel-unread" aria-label={t('topic.newReplies', { count: topic.unread })}>{topic.unread > 99 ? '99+' : topic.unread}</b>}
           </button>
           <span className="topic-channel-actions">
-            <button className="icon-button" aria-label={t('topic.newSession')} title={t('topic.newSession')} onClick={() => actions.createSession(topic)}><Plus size={13} /></button>
+            {topic.workspace ? <span className="topic-project-add"><RowMenu label={t('topic.newSession')} icon={<Plus size={13} />} items={[
+              { label: t('topic.newSession'), icon: <MessageSquare size={14} />, onSelect: () => actions.createSession(topic) },
+              { label: t('topic.newWorktree'), icon: <FolderGit2 size={14} />, onSelect: () => actions.createWorktree(topic) },
+            ]} /></span> : <button className="icon-button" aria-label={t('topic.newSession')} title={t('topic.newSession')} onClick={() => actions.createSession(topic)}><Plus size={13} /></button>}
             <button className="icon-button" aria-label={t('topic.edit')} title={t('topic.editShort')} onClick={() => edit(topic)}><Pencil size={12} /></button>
             <button className="icon-button" aria-label={t(topic.pinned ? 'topic.unpin' : 'topic.pin')} title={t(topic.pinned ? 'topic.unpin' : 'topic.pin')} onClick={() => pin(topic)}>{topic.pinned ? <PinOff size={12} /> : <Pin size={12} />}</button>
             <button className="icon-button" aria-label={t(topic.archived ? 'topic.restore' : 'topic.archive')} title={t(topic.archived ? 'topic.restore' : 'topic.archive')} onClick={() => archive(topic)}>{topic.archived ? <ArchiveRestore size={12} /> : <Archive size={12} />}</button>
           </span>
-          {!closed && members.length > 0 && trees.map(tree => <div key={tree.key}>
-            {(trees.length > 1 || tree.branch) && <div className="topic-worktree-head" title={tree.branch ?? topic.workspace}><FolderGit2 size={11} />{tree.label}</div>}
-            <ul className="topic-channel-members" aria-label={t('topic.members', { count: tree.sessions.length })}>{tree.sessions.map(sessionRow)}</ul>
-          </div>)}
+          {!closed && members.length > 0 && trees.map(tree => {
+            if (!tree.branch) return <div key={tree.key}>
+              {trees.length > 1 && <div className="topic-worktree topic-worktree-row"><span className="topic-worktree-head" title={topic.workspace}><FolderKanban size={12} /><span className="topic-worktree-name">{t('topic.mainTreeSessions')}</span><small>{t('topic.worktreeSessions', { count: tree.sessions.length })}</small></span></div>}
+              <ul className="topic-channel-members" aria-label={t('topic.members', { count: tree.sessions.length })}>{tree.sessions.map(sessionRow)}</ul>
+            </div>;
+            const inside = tree.sessions[0];
+            const name = worktreeName(tree.branch);
+            const busy = tree.sessions.some(item => item.running);
+            const treeState = tree.sessions.some(item => sessionState(item) === 'waiting' || sessionState(item) === 'error') ? 'waiting' : busy ? 'running' : 'idle';
+            return <div key={tree.key} className="topic-worktree">
+              <div className="topic-worktree-row">
+                <button className="topic-worktree-head" title={`${tree.branch}\n${inside.worktree?.path ?? ''}`} onClick={() => actions.openWorktree(inside)}><FolderGit2 size={12} /><span className="topic-worktree-name">{name}</span>{treeState !== 'idle' && <i className={`topic-session-state ${treeState}`} />}<small>{t('topic.worktreeSessions', { count: tree.sessions.length })}</small></button>
+                <button className="icon-button" aria-label={t('topic.worktreeAdd')} title={t('topic.worktreeAdd')} onClick={() => actions.joinWorktree(topic, inside)}><Plus size={13} /></button>
+                <RowMenu label={t('topic.worktreeMenu', { name })} items={[
+                  { label: t('topic.worktreeDiff'), icon: <FileDiff size={14} />, onSelect: () => actions.openWorktree(inside) },
+                  { label: t('topic.worktreeAdd'), icon: <Plus size={14} />, onSelect: () => actions.joinWorktree(topic, inside) },
+                  { label: t('topic.worktreeMerge'), icon: <GitMerge size={14} />, onSelect: () => actions.mergeWorktree(inside) },
+                  { label: t('topic.worktreeRemove'), icon: <Trash2 size={14} />, onSelect: () => actions.removeWorktree(inside, tree.sessions.length), disabled: busy, title: busy ? t('topic.worktreeBusy') : undefined },
+                ]} />
+              </div>
+              <ul className="topic-channel-members" aria-label={t('topic.worktree', { name })}>{tree.sessions.map(sessionRow)}</ul>
+            </div>;
+          })}
           {!closed && <ul className="topic-channel-members topic-new-session"><li className="topic-session-row"><button onClick={() => actions.createSession(topic)}><Plus size={13} /><span className="topic-channel-member-name">{t('topic.newSession')}</span></button></li></ul>}
         </section>;
       })}
       {scratch.length > 0 && <section className="topic-scratch" aria-label={t('topic.scratch')}>
         <button className="topic-category-head" aria-expanded={!folded.has('scratch')} onClick={() => toggle('scratch')}>{folded.has('scratch') ? <ChevronRight size={12} /> : <ChevronDown size={12} />}<span>{t('topic.scratch')} · {scratch.length}</span></button>
         {!folded.has('scratch') && <><p>{t('topic.scratchNote')}</p><ul className="topic-channel-members">{scratch.map(session => <li key={session.id} className="topic-session-row">
-          <button onClick={() => openSession(session)} title={session.cwd}><BackendAvatar backend={session.backend} small /><span className="topic-channel-member-name">{session.title}</span>{sessionState(session) !== 'idle' && <i className={`topic-session-state ${sessionState(session)}`} />}</button>
+          <button onClick={() => openSession(session)} title={session.cwd}>
+            <span className="topic-session-avatar"><BackendAvatar backend={session.backend} small />{session.unread > 0 && <b className="topic-channel-unread">{session.unread > 99 ? '99+' : session.unread}</b>}</span>
+            <span className="topic-channel-member-name">{session.title}</span>
+            <time className="topic-session-time" dateTime={session.lastActivity}>{relativeTime(session.lastActivity)}</time>
+            <span className="topic-session-line">{sessionLine(session)}</span>
+            {sessionState(session) !== 'idle' && <i className={`topic-session-state ${sessionState(session)}`} />}
+          </button>
           {projects.length > 0 && (assigning === session.id
             ? <select autoFocus aria-label={t('topic.assign')} value="" onBlur={() => setAssigning(null)} onChange={event => { if (event.target.value) assign(session, event.target.value); setAssigning(null); }}><option value="">{t('topic.assign')}</option>{projects.map(project => <option key={project.id} value={project.id}>{project.title}</option>)}</select>
             : <button className="icon-button topic-assign" aria-label={t('topic.assign')} title={t('topic.assign')} onClick={() => setAssigning(session.id)}><FolderKanban size={13} /></button>)}

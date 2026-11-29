@@ -40,9 +40,9 @@ export async function repositoryOf(workspace: string): Promise<{ root: string; p
 
 /** Adds a worktree on a new branch from the workspace's current HEAD. The
  * worktree lives under Dili's data directory, never inside the user's folders. */
-export async function createWorktree(options: { dataDir: string; workspace: string; group: string; member: string; id: string }): Promise<{ worktree: MemberWorktree; cwd: string }> {
+export async function createWorktree(options: { dataDir: string; workspace: string; group: string; member: string; id: string; branch?: string }): Promise<{ worktree: MemberWorktree; cwd: string }> {
   const repo = await repositoryOf(options.workspace) ?? fail('群工作区不是 Git 仓库，无法创建独立工作树');
-  const branch = `dili/${branchSlug(options.group)}/${branchSlug(options.member)}-${options.id.slice(0, 6)}`;
+  const branch = options.branch ?? `dili/${branchSlug(options.group)}/${branchSlug(options.member)}-${options.id.slice(0, 6)}`;
   const path = join(options.dataDir, 'worktrees', options.id);
   await mkdir(join(options.dataDir, 'worktrees'), { recursive: true, mode: 0o700 });
   await git(repo.root, ['worktree', 'add', '-b', branch, path, repo.head], 120_000);
@@ -82,6 +82,11 @@ export async function mergeWorktree(worktree: MemberWorktree, memberTitle: strin
 }
 
 /** Removes the worktree directory only; the branch and its commits remain. */
+/** Local branches of the repository, for naming a new worktree without collisions. */
+export async function localBranches(repository: string): Promise<string[]> {
+  try { return (await git(repository, ['for-each-ref', '--format=%(refname:short)', 'refs/heads'], 10_000)).split('\n').filter(Boolean); } catch { return []; }
+}
+
 export async function removeWorktree(worktree: MemberWorktree) {
   await git(worktree.repository, ['worktree', 'remove', worktree.path]);
 }

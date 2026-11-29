@@ -15,6 +15,15 @@
 - 验证：`server/coordinator.test.ts` 新增 2 项（路由成功 / 反问 / 无模型；hub 的未固定、反问不投递、固定与取消、回退）；`npm test` 全量通过；`tests/topics.spec.ts` 通过。
 - 未做：IM 里的审批提醒仍按“聊天最近交给的项目”推送；多设备同一聊天的固定状态按渠道绑定保存。
 
+## 2026-11-30：会话行变成联系人卡片；工作树按 Orca 的用法成为项目下的工作单元
+
+- 会话行：30px 头像带未读角标，标题 + 第二行（运行中显示状态徽标与 statusDetail，空闲显示最近一条输入或就绪提示），右侧相对时间与状态点；行高 46px，选中高亮。
+- 工作树（对标 Orca 的 repo → worktree → agents）：项目行的「+」变成菜单——新建会话（项目目录）/ 新建工作树…；新建工作树时可起任务名（分支 `dili/<项目>/<名称>`，与本地分支重名自动 -2，留空用会话名）。工作树行有自己的「+」（新会话进入同一目录、共享分支）与菜单：查看改动（打开该目录的资源管理器 diff）、合并回主目录、清理工作树（整组移入垃圾桶、目录删除、分支保留；有会话在运行则灰显并说明）。
+- 服务端：`server/worktree-placement.ts`（`worktreeBranch`、`worktreeContaining`）；`placement: 'directory'` 且目录落在同项目某工作树内就继承其 `worktree` 记录；`worktree/remove` 对整个工作树生效。
+- 三问：1）与后端无关。2）Git 操作走既有 `worktrees.ts`，非 Git 项目没有工作树入口（演示模式同样拒绝）。3）工作树状态点来自其中会话的真实状态；合并 / 清理结果来自接口返回。
+- 未做：Orca 的 start-from ref（现在固定从项目目录 HEAD 起）、工作树置顶、工作树级 diff 汇总（现在打开的是资源管理器）。
+- 验证：`server/worktree-placement.test.ts` 3 项；`tests/topics.spec.ts`、`group-chat.spec.ts` 回归；截图 `artifacts/tree-cards.png`、`tree-add-menu.png`。
+
 ## 2026-11-30：选中的项目也能折叠、项目行可改名、项目内新建会话可选工作树
 
 - 折叠：之前 `closed` 条件里带 `!active`，选中的项目永远展开，点箭头没反应；现在只有搜索时强制展开。
