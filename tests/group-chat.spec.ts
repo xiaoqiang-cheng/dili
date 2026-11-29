@@ -364,14 +364,16 @@ test('projects can be archived and restored from the board without losing histor
   await row.hover();
   await row.getByRole('button', { name: '归档项目', exact: true }).click();
   await expect(row).toHaveCount(0);
-  await page.getByRole('button', { name: /^已归档/ }).click();
-  await expect(row).toBeVisible();
+  // Archived projects sit in the 垃圾桶 with archived sessions; there is no second archive list.
+  await expect(page.getByRole('button', { name: /^已归档/ })).toHaveCount(0);
+  await page.goto('/#/archive');
+  const archived = page.locator('.topic-archived-project', { hasText: group.title });
+  await expect(archived).toBeVisible();
   await page.reload();
-  await page.getByRole('button', { name: /^已归档/ }).click();
-  await expect(row).toBeVisible();
-  await row.hover();
-  await row.getByRole('button', { name: '恢复项目', exact: true }).click();
-  await page.getByRole('button', { name: '返回项目', exact: true }).click();
+  await expect(archived).toBeVisible();
+  await archived.getByRole('button', { name: '恢复项目', exact: true }).click();
+  await expect(archived).toHaveCount(0);
+  await page.goto('/#/topics');
   await expect(row).toBeVisible();
   await row.locator('.topic-channel-main').click();
   await expect(page.locator('.group-timeline')).toContainText('我的记录');

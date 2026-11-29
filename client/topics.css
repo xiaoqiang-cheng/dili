@@ -156,7 +156,7 @@
 .topic-fold { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-left: -4px; border-radius: 4px; color: var(--faint); }
 .topic-fold:hover { background: var(--hover); color: var(--text); }
 .topic-project > .topic-channel-main { height: 30px; padding-bottom: 0; }
-.topic-project .topic-channel-members { margin: 2px 0 6px 22px !important; }
+.topic-project .topic-channel-members { margin: 2px 0 6px 10px !important; }
 .topic-scratch .topic-assign { width: 24px; height: 24px; opacity: 0; }
 .topic-session-row:hover .topic-assign, .topic-session-row:focus-within .topic-assign { opacity: 1; }
 @media (pointer: coarse) { .topic-scratch .topic-assign { opacity: 1; } }
@@ -164,17 +164,17 @@
 /* Project tree: a quieter, tighter layout. */
 .topic-project { padding-bottom: 6px; }
 .topic-project + .topic-project { margin-top: 4px; border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent); padding-top: 6px; }
-.topic-project-root { display: block; margin: -3px 0 2px 46px; overflow: hidden; font-size: 11px; color: var(--faint); text-overflow: ellipsis; white-space: nowrap; }
+.topic-project-root { display: block; margin: -3px 0 2px 50px; overflow: hidden; font-size: 11px; color: var(--faint); text-overflow: ellipsis; white-space: nowrap; }
 .topic-project.no-root .topic-project-root { color: var(--warning-text, #c77700); }
-.topic-worktree-head { display: flex; align-items: center; gap: 4px; margin: 3px 0 0 24px; color: var(--faint); font-size: 11px; }
-.topic-coordinator-line button { color: var(--text); }
-.topic-coordinator-line .coordinator-avatar.small { width: 20px; height: 20px; border-radius: 6px; font-size: 11px; }
+.topic-worktree-head { display: flex; align-items: center; gap: 4px; margin: 3px 0 0 14px; color: var(--faint); font-size: 11px; }
+/* The project row is the contact: it wears its 嘀哩's avatar. */
+.topic-project > .topic-channel-main .coordinator-avatar.small { width: 20px; height: 20px; border-radius: 6px; font-size: 11px; }
 .topic-row-note { margin-left: auto; max-width: 42%; overflow: hidden; color: var(--faint); font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; }
 .topic-session-row .topic-channel-unread { margin-left: 4px; }
 .topic-scratch { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
 .topic-scratch .topic-category-head { padding: 4px 6px; }
 .topic-scratch p { margin: 0 8px 4px 24px; font-size: 11px; color: var(--faint); }
-.topic-scratch .topic-channel-members { margin-left: 20px !important; }
+.topic-scratch .topic-channel-members { margin-left: 10px !important; }
 /* 嘀哩 on the backend it borrows. */
 .coordinator-avatar.as-backend { position: relative; display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: none; }
 .coordinator-avatar.as-backend .backend-avatar { width: 100%; height: 100%; }
@@ -191,3 +191,15 @@
 .topic-bot-picker select, .topic-bot-picker input { min-width: 0; }
 .topic-bot-picker small { grid-column: 1 / -1; color: var(--faint); font-size: 11.5px; }
 @media (max-width: 640px) { .topic-bot-picker { grid-template-columns: 1fr; } }
+
+/* Archived projects in the 垃圾桶. */
+.topic-archived { padding: 6px 12px 10px; }
+.topic-archived h3 { margin: 0 0 4px; padding: 0 6px; color: var(--faint); font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.topic-archived ul { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.topic-archived-project { display: flex; align-items: center; gap: 4px; border-radius: 8px; }
+.topic-archived-project:hover { background: var(--hover); }
+.topic-archived-project > button:first-child { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; padding: 6px 8px; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.topic-archived-project > button:first-child > span { display: grid; min-width: 0; }
+.topic-archived-project strong { overflow: hidden; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.topic-archived-project small { overflow: hidden; font-size: 11px; color: var(--faint); text-overflow: ellipsis; white-space: nowrap; }
+.topic-archived-project > .icon-button { width: 28px; height: 28px; margin-right: 4px; }

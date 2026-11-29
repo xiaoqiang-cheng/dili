@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Archive, ArchiveRestore, ChevronDown, ChevronRight, FolderGit2, FolderKanban, GitFork, Hash, LoaderCircle, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, ChevronDown, ChevronRight, FolderGit2, FolderKanban, GitFork, LoaderCircle, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react';
 import type { AppState, Backend, CoordinatorInfo, CoordinatorSource, Group, GroupMessage, Session } from '../shared/types';
 import { projectCoordinator } from '../shared/coordinator-model';
 import CoordinatorAvatar from './CoordinatorAvatar';
@@ -27,8 +27,8 @@ function sessionState(session: Session): 'running' | 'waiting' | 'error' | 'done
 /** The project board's sidebar: a tree of project → worktree → session, with
  * loose sessions at the bottom waiting to be assigned. Every row that is a
  * session opens that session; the project row opens the project's timeline. */
-export function TopicList({ topics, sessions, coordinator, activeId, showArchived, setShowArchived, query, open, openSession, publish, pin, archive, assign }: {
-  topics: Group[]; sessions: Session[]; coordinator?: CoordinatorInfo | null; activeId: string | null; showArchived: boolean; setShowArchived: (value: boolean) => void; query: string;
+export function TopicList({ topics, sessions, coordinator, activeId, query, open, openSession, publish, pin, archive, assign }: {
+  topics: Group[]; sessions: Session[]; coordinator?: CoordinatorInfo | null; activeId: string | null; query: string;
   open: (id: string) => void; openSession: (session: Session) => void; publish: () => void; pin: (topic: Group) => void; archive: (topic: Group) => void; assign: (session: Session, topicId: string) => void;
 }) {
   const [folded, setFolded] = useState(readFolded);
@@ -42,11 +42,11 @@ export function TopicList({ topics, sessions, coordinator, activeId, showArchive
   });
   const needle = query.trim().toLowerCase();
   const matches = (text: string) => text.toLowerCase().includes(needle);
-  const shown = useMemo(() => sortTopics(topics.filter(topic => !!topic.archived === showArchived
-    && (matches(`${topic.title} ${topic.workspace ?? ''} ${topic.goal}`) || sessions.some(session => session.groupId === topic.id && !session.archived && matches(`${session.title} ${session.cwd}`))))), [topics, sessions, showArchived, needle]);
+  // Archived projects live in the 垃圾桶 view with archived sessions, not here.
+  const shown = useMemo(() => sortTopics(topics.filter(topic => !topic.archived
+    && (matches(`${topic.title} ${topic.workspace ?? ''} ${topic.goal}`) || sessions.some(session => session.groupId === topic.id && !session.archived && matches(`${session.title} ${session.cwd}`))))), [topics, sessions, needle]);
   const scratch = useMemo(() => sessions.filter(session => !session.groupId && !session.archived && matches(`${session.title} ${session.cwd}`)).sort((a, b) => b.lastActivity.localeCompare(a.lastActivity)), [sessions, needle]);
   const projects = useMemo(() => topics.filter(topic => !topic.archived && topic.workspace), [topics]);
-  const archivedCount = topics.filter(topic => topic.archived).length;
 
   const sessionRow = (session: Session) => {
     const state = sessionState(session);
@@ -60,7 +60,7 @@ export function TopicList({ topics, sessions, coordinator, activeId, showArchive
       <h2><FolderKanban size={16} />{t('topic.board')}</h2>
       <button className="icon-button" aria-label={t('topic.publish')} title={t('topic.publish')} onClick={publish}><Plus size={16} /></button>
     </div>
-    {shown.length || scratch.length ? <nav className="topic-channels" aria-label={t(showArchived ? 'topic.archivedList' : 'topic.list')}>
+    {shown.length || scratch.length ? <nav className="topic-channels" aria-label={t('topic.list')}>
       {shown.map(topic => {
         const members = sessions.filter(session => session.groupId === topic.id && !session.archived);
         const active = topic.id === activeId;
@@ -71,9 +71,9 @@ export function TopicList({ topics, sessions, coordinator, activeId, showArchive
         const waiting = members.some(member => sessionState(member) === 'waiting' || sessionState(member) === 'error');
         const trees = sessionsByWorktree(members);
         return <section key={topic.id} className={`topic-channel topic-project${active ? ' active' : ''}${topic.unread ? ' unread' : ''}${topic.workspace ? '' : ' no-root'}`}>
-          <button className="topic-channel-main" aria-current={active ? 'true' : undefined} title={topicPreview(topic)} onClick={() => open(topic.id)}>
+          <button className="topic-channel-main" aria-current={active ? 'true' : undefined} title={`${topicPreview(topic)}\n${bot ? `${t('coordinator.name')} · ${bot.model}` : t('coordinator.notReady')}`} onClick={() => open(topic.id)}>
             <span role="button" tabIndex={-1} className="topic-fold" aria-label={t(closed ? 'topic.expand' : 'topic.collapse', { name: topic.title })} onClick={event => { event.stopPropagation(); toggle(topic.id); }}>{closed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}</span>
-            {topic.workspace ? <FolderKanban size={15} className="topic-channel-hash" aria-hidden="true" /> : <Hash size={15} className="topic-channel-hash" aria-hidden="true" />}
+            <CoordinatorAvatar coordinator={bot} small />
             <span className="topic-channel-name">{topic.title}</span>
             {topic.pinned && <Pin size={11} className="topic-channel-pin" aria-label={t('topic.unpin')} />}
             {working && <i className="topic-channel-working" title={t('topic.working')} aria-label={t('topic.working')} />}
@@ -85,14 +85,13 @@ export function TopicList({ topics, sessions, coordinator, activeId, showArchive
             <button className="icon-button" aria-label={t(topic.pinned ? 'topic.unpin' : 'topic.pin')} title={t(topic.pinned ? 'topic.unpin' : 'topic.pin')} onClick={() => pin(topic)}>{topic.pinned ? <PinOff size={12} /> : <Pin size={12} />}</button>
             <button className="icon-button" aria-label={t(topic.archived ? 'topic.restore' : 'topic.archive')} title={t(topic.archived ? 'topic.restore' : 'topic.archive')} onClick={() => archive(topic)}>{topic.archived ? <ArchiveRestore size={12} /> : <Archive size={12} />}</button>
           </span>
-          {!closed && <ul className="topic-channel-members topic-coordinator-line"><li className="topic-session-row"><button onClick={() => open(topic.id)} title={bot ? `${t('coordinator.name')} · ${bot.model}` : t('coordinator.notReady')}><CoordinatorAvatar coordinator={bot} small /><span className="topic-channel-member-name">{t('coordinator.name')}</span><small className="topic-row-note">{bot ? bot.model : t('coordinator.notReadyShort')}</small></button></li></ul>}
           {!closed && members.length > 0 && trees.map(tree => <div key={tree.key}>
             {trees.length > 1 && <div className="topic-worktree-head" title={tree.branch ?? topic.workspace}><FolderGit2 size={11} />{tree.label}</div>}
             <ul className="topic-channel-members" aria-label={t('topic.members', { count: tree.sessions.length })}>{tree.sessions.map(sessionRow)}</ul>
           </div>)}
         </section>;
       })}
-      {!showArchived && scratch.length > 0 && <section className="topic-scratch" aria-label={t('topic.scratch')}>
+      {scratch.length > 0 && <section className="topic-scratch" aria-label={t('topic.scratch')}>
         <button className="topic-category-head" aria-expanded={!folded.has('scratch')} onClick={() => toggle('scratch')}>{folded.has('scratch') ? <ChevronRight size={12} /> : <ChevronDown size={12} />}<span>{t('topic.scratch')} · {scratch.length}</span></button>
         {!folded.has('scratch') && <><p>{t('topic.scratchNote')}</p><ul className="topic-channel-members">{scratch.map(session => <li key={session.id} className="topic-session-row">
           <button onClick={() => openSession(session)} title={session.cwd}><BackendAvatar backend={session.backend} small /><span className="topic-channel-member-name">{session.title}</span>{sessionState(session) !== 'idle' && <i className={`topic-session-state ${sessionState(session)}`} />}</button>
@@ -101,9 +100,20 @@ export function TopicList({ topics, sessions, coordinator, activeId, showArchive
             : <button className="icon-button topic-assign" aria-label={t('topic.assign')} title={t('topic.assign')} onClick={() => setAssigning(session.id)}><FolderKanban size={13} /></button>)}
         </li>)}</ul></>}
       </section>}
-    </nav> : <div className="topic-empty">{needle ? <><Search size={24} /><p>{t('topic.noMatch')}</p></> : showArchived ? <p>{t('topic.noArchived')}</p> : <><FolderKanban size={28} /><h3>{t('topic.firstTitle')}</h3><p>{t('topic.firstNote')}</p><button className="button primary small-button" onClick={publish}><Plus size={14} />{t('topic.publish')}</button></>}</div>}
-    {(archivedCount > 0 || showArchived) && <button className="text-button topic-archive-toggle" onClick={() => setShowArchived(!showArchived)}><Archive size={13} />{showArchived ? t('topic.backToList') : t('topic.archivedCount', { count: archivedCount })}</button>}
+    </nav> : <div className="topic-empty">{needle ? <><Search size={24} /><p>{t('topic.noMatch')}</p></> : <><FolderKanban size={28} /><h3>{t('topic.firstTitle')}</h3><p>{t('topic.firstNote')}</p><button className="button primary small-button" onClick={publish}><Plus size={14} />{t('topic.publish')}</button></>}</div>}
   </div>;
+}
+
+/** Archived projects in the 垃圾桶, beside archived sessions; nothing is deleted. */
+export function ArchivedProjects({ topics, sessions, coordinator, open, restore }: { topics: Group[]; sessions: Session[]; coordinator?: CoordinatorInfo | null; open: (id: string) => void; restore: (topic: Group) => void }) {
+  if (!topics.length) return null;
+  return <section className="topic-archived" aria-label={t('topic.archivedList')}>
+    <h3>{t('topic.archivedList')} · {topics.length}</h3>
+    <ul>{sortTopics(topics).map(topic => <li key={topic.id} className="topic-archived-project">
+      <button onClick={() => open(topic.id)} title={topicPreview(topic)}><CoordinatorAvatar coordinator={projectCoordinator(topic.bot, coordinator ?? null)} small /><span><strong>{topic.title}</strong><small>{topic.workspace ? directoryLabel(topic.workspace) : t('topic.noRoot')} · {t('topic.sessions', { count: sessions.filter(session => session.groupId === topic.id).length })}</small></span></button>
+      <button className="icon-button" aria-label={t('topic.restore')} title={t('topic.restore')} onClick={() => restore(topic)}><ArchiveRestore size={14} /></button>
+    </li>)}</ul>
+  </section>;
 }
 
 type Placement = 'group' | 'worktree' | 'directory';
