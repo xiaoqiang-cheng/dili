@@ -1187,7 +1187,18 @@ app.patch('/api/sessions/:id', async (req, res) => {
     patch[key] = req.body[key];
   }
   // Leaving a group keeps the contact and its private session; only membership ends.
-  if ('groupId' in req.body) { if (req.body.groupId !== null) fail('只支持移出群聊'); patch.groupId = null; }
+  // Leaving keeps the contact; moving in is allowed only into a project (topic),
+  // where membership carries no shared-workspace rules to brief.
+  if ('groupId' in req.body) {
+    if (req.body.groupId === null) patch.groupId = null;
+    else {
+      const target = store.group(text(req.body.groupId, '项目'));
+      if (!target || target.kind !== 'topic') fail('只能归入项目', 404);
+      if (target.archived) fail('请先恢复归档的项目', 409);
+      if (item.groupId && item.groupId !== target.id) fail('会话已属于其他群组，请先移出', 409);
+      patch.groupId = target.id;
+    }
+  }
   if ('status' in req.body) {
     const choice = req.body.status as SessionStatus;
     if (!['idle', 'waiting_input', 'waiting_approval', 'unknown'].includes(choice)) fail('不支持的手动状态');
@@ -1656,7 +1667,9 @@ app.post('/api/groups', (req, res) => {
   const prompt = text(req.body.prompt ?? '', '群 prompt', 8000, false);
   const workspace = req.body.workspace ? directory(req.body.workspace) : undefined;
   const group = prompt || workspace ? store.updateGroup(created.id, { ...(prompt ? { prompt } : {}), ...(workspace ? { workspace } : {}) }) : created;
-  store.activity(null, 'group', topic ? `发布了话题 ${group.title}` : `创建了群组 ${group.title}`); broadcast(); res.status(201).json(group);
+  // A project adopts the loose sessions already working in its directory.
+  const adopted = topic && workspace ? store.attachSessionsUnder(group.id, workspace) : 0;
+  store.activity(null, 'group', topic ? `创建了项目 ${group.title}${adopted ? `，归入 ${adopted} 个会话` : ''}` : `创建了群组 ${group.title}`); broadcast(); res.status(201).json(group);
 });
 app.patch('/api/groups/:id', (req, res) => {
   const patch: { title?: string; goal?: string; prompt?: string; workspace?: string; pinned?: boolean; archived?: boolean } = {};
@@ -1666,7 +1679,9 @@ app.patch('/api/groups/:id', (req, res) => {
   if ('workspace' in req.body) patch.workspace = req.body.workspace ? directory(req.body.workspace) : '';
   if ('pinned' in req.body) { if (typeof req.body.pinned !== 'boolean') fail('无效的布尔值'); patch.pinned = req.body.pinned; }
   if ('archived' in req.body) { if (typeof req.body.archived !== 'boolean') fail('无效的布尔值'); patch.archived = req.body.archived; }
-  const group = store.updateGroup(String(req.params.id), patch); broadcast(); res.json(group);
+  const group = store.updateGroup(String(req.params.id), patch);
+  if (group.kind === 'topic' && patch.workspace) store.attachSessionsUnder(group.id, patch.workspace);
+  broadcast(); res.json(group);
 });
 app.post('/api/groups/:id/directories', async (req, res) => {
   const groupId = String(req.params.id);

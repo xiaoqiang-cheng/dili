@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { BackendInfo, Group, GroupMessage, Session } from '../shared/types.ts';
-import { canJoinTopic, continuesPrevious, forkTitle, sortTopics, topicCategories, topicDirectory, topicPreview } from './topics.ts';
+import { canJoinTopic, continuesPrevious, forkTitle, sessionsByWorktree, sortTopics, topicCategories, topicDirectory, topicPreview } from './topics.ts';
 import { readWorkspaceRoute, workspaceHash } from './navigation.ts';
 
 const topic = (id: string, overrides: Partial<Group> = {}): Group => ({ id, kind: 'topic', title: id, goal: '', createdAt: '2026-11-01T00:00:00Z', updatedAt: '2026-11-01T00:00:00Z', ...overrides });
@@ -61,4 +61,11 @@ test('consecutive messages from one sender within five minutes merge', () => {
   assert.equal(continuesPrevious(message('a', 0), message('b', 1)), false);
   assert.equal(continuesPrevious(message(null, 0, { kind: 'task' }), message(null, 1, { kind: 'note' })), false);
   assert.equal(continuesPrevious(message('a', 0), message('a', 1, { via: 's' })), false);
+});
+
+test('project sessions group by worktree branch with the main directory first', () => {
+  const session = (id: string, branch?: string, archived = false) => ({ id, archived, lastActivity: `2026-11-0${id.length}T00:00:00Z`, ...(branch ? { worktree: { branch } } : {}) }) as unknown as Session;
+  const groups = sessionsByWorktree([session('b', 'feat/x'), session('a'), session('zz', 'feat/a'), session('gone', 'feat/x', true)]);
+  assert.deepEqual(groups.map(group => [group.branch, group.sessions.map(item => item.id)]), [[null, ['a']], ['feat/a', ['zz']], ['feat/x', ['b']]]);
+  assert.equal(sessionsByWorktree([session('a'), session('b')]).length, 1);
 });

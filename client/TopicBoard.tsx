@@ -1,23 +1,33 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Archive, ArchiveRestore, ChevronDown, ChevronRight, GitFork, Hash, LoaderCircle, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, ChevronDown, ChevronRight, FolderGit2, FolderKanban, GitFork, Hash, LoaderCircle, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react';
 import type { AppState, Backend, Group, GroupMessage, Session } from '../shared/types';
 import { api } from './api';
 import { BACKEND, BackendAvatar } from './App';
 import DirectoryField from './DirectoryField';
 import ModalShell from './Modal';
 import { t } from '../shared/i18n';
-import { canJoinTopic, forkTitle, topicCategories, topicPreview } from './topics';
+import { canJoinTopic, directoryLabel, forkTitle, sessionsByWorktree, sortTopics, topicPreview } from './topics';
 import './topics.css';
 
 const FOLDED_KEY = 'dili.topics.folded';
 const readFolded = () => { try { const value = JSON.parse(localStorage.getItem(FOLDED_KEY) ?? '[]'); return new Set<string>(Array.isArray(value) ? value.filter(item => typeof item === 'string') : []); } catch { return new Set<string>(); } };
 
-/** The topic board's channel sidebar: `# name` rows grouped by the working
- * directory of their participants, like a server's categories. The active
- * channel lists its participants, which are also ordinary contacts. */
-export function TopicList({ topics, sessions, activeId, showArchived, setShowArchived, query, open, openSession, publish, pin, archive }: {
+/** One dot per session, the same vocabulary everywhere: working, waiting on you,
+ * failed, finished with a report, otherwise quiet. */
+function sessionState(session: Session): 'running' | 'waiting' | 'error' | 'done' | 'idle' {
+  if (session.status === 'running') return 'running';
+  if (session.status === 'error') return 'error';
+  if (session.unread > 0 && (session.status === 'waiting_approval' || session.status === 'waiting_input')) return 'waiting';
+  if (session.report?.outcome === 'succeeded' && !session.running) return 'done';
+  return 'idle';
+}
+
+/** The project board's sidebar: a tree of project → worktree → session, with
+ * loose sessions at the bottom waiting to be assigned. Every row that is a
+ * session opens that session; the project row opens the project's timeline. */
+export function TopicList({ topics, sessions, activeId, showArchived, setShowArchived, query, open, openSession, publish, pin, archive, assign }: {
   topics: Group[]; sessions: Session[]; activeId: string | null; showArchived: boolean; setShowArchived: (value: boolean) => void; query: string;
-  open: (id: string) => void; openSession: (session: Session) => void; publish: () => void; pin: (topic: Group) => void; archive: (topic: Group) => void;
+  open: (id: string) => void; openSession: (session: Session) => void; publish: () => void; pin: (topic: Group) => void; archive: (topic: Group) => void; assign: (session: Session, topicId: string) => void;
 }) {
   const [folded, setFolded] = useState(readFolded);
   const toggle = (key: string) => setFolded(current => {
@@ -27,56 +37,78 @@ export function TopicList({ topics, sessions, activeId, showArchived, setShowArc
     return next;
   });
   const needle = query.trim().toLowerCase();
-  const shown = useMemo(() => topics.filter(topic => !!topic.archived === showArchived
-    && `${topic.title} ${topic.goal} ${topic.lastMessage?.text ?? ''}`.toLowerCase().includes(needle)), [topics, showArchived, needle]);
-  const categories = useMemo(() => topicCategories(shown, sessions), [shown, sessions]);
+  const matches = (text: string) => text.toLowerCase().includes(needle);
+  const shown = useMemo(() => sortTopics(topics.filter(topic => !!topic.archived === showArchived
+    && (matches(`${topic.title} ${topic.workspace ?? ''} ${topic.goal}`) || sessions.some(session => session.groupId === topic.id && !session.archived && matches(`${session.title} ${session.cwd}`))))), [topics, sessions, showArchived, needle]);
+  const scratch = useMemo(() => sessions.filter(session => !session.groupId && !session.archived && matches(`${session.title} ${session.cwd}`)).sort((a, b) => b.lastActivity.localeCompare(a.lastActivity)), [sessions, needle]);
+  const projects = useMemo(() => topics.filter(topic => !topic.archived && topic.workspace), [topics]);
   const archivedCount = topics.filter(topic => topic.archived).length;
+
+  const sessionRow = (session: Session) => {
+    const state = sessionState(session);
+    return <li key={session.id} className="topic-session-row">
+      <button onClick={() => openSession(session)} title={session.report ? `${t(session.report.outcome === 'succeeded' ? 'topic.reportDone' : 'topic.reportFailed')}：${session.report.summary.slice(0, 120)}` : t('topic.openSession', { name: session.title })}><BackendAvatar backend={session.backend} small /><span className="topic-channel-member-name">{session.title}</span>{state !== 'idle' && <i className={`topic-session-state ${state}`} aria-label={state === 'running' ? t('topic.working') : undefined} />}{!!session.unread && state === 'waiting' && <b className="topic-channel-unread">{session.unread > 99 ? '99+' : session.unread}</b>}</button>
+    </li>;
+  };
+
   return <div className="topic-board">
     <div className="topic-board-head">
-      <h2><Hash size={16} />{t('topic.board')}</h2>
+      <h2><FolderKanban size={16} />{t('topic.board')}</h2>
       <button className="icon-button" aria-label={t('topic.publish')} title={t('topic.publish')} onClick={publish}><Plus size={16} /></button>
     </div>
-    {categories.length ? <nav className="topic-channels" aria-label={t(showArchived ? 'topic.archivedList' : 'topic.list')}>{categories.map(category => {
-      // A search or the active channel always shows through a folded category.
-      const closed = folded.has(category.key) && !needle;
-      const rows = closed ? category.topics.filter(topic => topic.id === activeId || !!topic.unread) : category.topics;
-      return <section key={category.key} className="topic-category">
-        <button className="topic-category-head" aria-expanded={!closed} title={category.path || undefined} aria-label={t(closed ? 'topic.expand' : 'topic.collapse', { name: category.label })} onClick={() => toggle(category.key)}>{closed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}<span>{category.label}</span></button>
-        <ul>{rows.map(topic => {
-          const members = sessions.filter(session => session.groupId === topic.id && !session.archived);
-          const active = topic.id === activeId;
-          const working = members.some(member => member.status === 'running');
-          const waiting = members.some(member => !member.archived && member.unread > 0 && (member.status === 'waiting_approval' || member.status === 'error'));
-          return <li key={topic.id} className={`topic-channel${active ? ' active' : ''}${topic.unread ? ' unread' : ''}`}>
-            <button className="topic-channel-main" aria-current={active ? 'true' : undefined} title={topicPreview(topic)} onClick={() => open(topic.id)}>
-              <Hash size={15} className="topic-channel-hash" aria-hidden="true" />
-              <span className="topic-channel-name">{topic.title}</span>
-              {topic.pinned && <Pin size={11} className="topic-channel-pin" aria-label={t('topic.unpin')} />}
-              {working && <i className="topic-channel-working" title={t('topic.working')} aria-label={t('topic.working')} />}
-              {waiting && <i className="topic-channel-waiting" aria-hidden="true" />}
-              {!!topic.unread && <b className="topic-channel-unread" aria-label={t('topic.newReplies', { count: topic.unread })}>{topic.unread > 99 ? '99+' : topic.unread}</b>}
-            </button>
-            <span className="topic-channel-actions">
-              <button className="icon-button" aria-label={t(topic.pinned ? 'topic.unpin' : 'topic.pin')} title={t(topic.pinned ? 'topic.unpin' : 'topic.pin')} onClick={() => pin(topic)}>{topic.pinned ? <PinOff size={12} /> : <Pin size={12} />}</button>
-              <button className="icon-button" aria-label={t(topic.archived ? 'topic.restore' : 'topic.archive')} title={t(topic.archived ? 'topic.restore' : 'topic.archive')} onClick={() => archive(topic)}>{topic.archived ? <ArchiveRestore size={12} /> : <Archive size={12} />}</button>
-            </span>
-            {active && members.length > 0 && <ul className="topic-channel-members" aria-label={t('topic.members', { count: members.length })}>{members.map(member => <li key={member.id}><button onClick={() => openSession(member)} title={t('topic.openSession', { name: member.title })}><BackendAvatar backend={member.backend} small /><span className="topic-channel-member-name">{member.title}</span>{member.status === 'running' && <i className="topic-channel-working" aria-hidden="true" />}</button></li>)}</ul>}
-          </li>;
-        })}</ul>
-      </section>;
-    })}</nav> : <div className="topic-empty">{needle ? <><Search size={24} /><p>{t('topic.noMatch')}</p></> : showArchived ? <p>{t('topic.noArchived')}</p> : <><Hash size={28} /><h3>{t('topic.firstTitle')}</h3><p>{t('topic.firstNote')}</p><button className="button primary small-button" onClick={publish}><Plus size={14} />{t('topic.publish')}</button></>}</div>}
+    {shown.length || scratch.length ? <nav className="topic-channels" aria-label={t(showArchived ? 'topic.archivedList' : 'topic.list')}>
+      {shown.map(topic => {
+        const members = sessions.filter(session => session.groupId === topic.id && !session.archived);
+        const active = topic.id === activeId;
+        // A search or the active project always shows through a folded one.
+        const closed = folded.has(topic.id) && !needle && !active;
+        const working = members.some(member => member.status === 'running');
+        const waiting = members.some(member => sessionState(member) === 'waiting' || sessionState(member) === 'error');
+        const trees = sessionsByWorktree(members);
+        return <section key={topic.id} className={`topic-channel topic-project${active ? ' active' : ''}${topic.unread ? ' unread' : ''}`}>
+          <button className="topic-channel-main" aria-current={active ? 'true' : undefined} title={topicPreview(topic)} onClick={() => open(topic.id)}>
+            <span role="button" tabIndex={-1} className="topic-fold" aria-label={t(closed ? 'topic.expand' : 'topic.collapse', { name: topic.title })} onClick={event => { event.stopPropagation(); toggle(topic.id); }}>{closed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}</span>
+            {topic.workspace ? <FolderKanban size={15} className="topic-channel-hash" aria-hidden="true" /> : <Hash size={15} className="topic-channel-hash" aria-hidden="true" />}
+            <span className="topic-channel-name">{topic.title}</span>
+            {topic.pinned && <Pin size={11} className="topic-channel-pin" aria-label={t('topic.unpin')} />}
+            {working && <i className="topic-channel-working" title={t('topic.working')} aria-label={t('topic.working')} />}
+            {waiting && <i className="topic-channel-waiting" aria-hidden="true" />}
+            {!!topic.unread && <b className="topic-channel-unread" aria-label={t('topic.newReplies', { count: topic.unread })}>{topic.unread > 99 ? '99+' : topic.unread}</b>}
+          </button>
+          <small className="topic-project-root" title={topic.workspace || undefined}>{topic.workspace ? directoryLabel(topic.workspace) : t('topic.noRoot')} · {t('topic.sessions', { count: members.length })}</small>
+          <span className="topic-channel-actions">
+            <button className="icon-button" aria-label={t(topic.pinned ? 'topic.unpin' : 'topic.pin')} title={t(topic.pinned ? 'topic.unpin' : 'topic.pin')} onClick={() => pin(topic)}>{topic.pinned ? <PinOff size={12} /> : <Pin size={12} />}</button>
+            <button className="icon-button" aria-label={t(topic.archived ? 'topic.restore' : 'topic.archive')} title={t(topic.archived ? 'topic.restore' : 'topic.archive')} onClick={() => archive(topic)}>{topic.archived ? <ArchiveRestore size={12} /> : <Archive size={12} />}</button>
+          </span>
+          {!closed && members.length > 0 && trees.map(tree => <div key={tree.key}>
+            {trees.length > 1 && <div className="topic-worktree-head" title={tree.branch ?? topic.workspace}><FolderGit2 size={11} />{tree.label}</div>}
+            <ul className="topic-channel-members" aria-label={t('topic.members', { count: tree.sessions.length })}>{tree.sessions.map(sessionRow)}</ul>
+          </div>)}
+        </section>;
+      })}
+      {!showArchived && scratch.length > 0 && <section className="topic-scratch" aria-label={t('topic.scratch')}>
+        <button className="topic-category-head" aria-expanded={!folded.has('scratch')} onClick={() => toggle('scratch')}>{folded.has('scratch') ? <ChevronRight size={12} /> : <ChevronDown size={12} />}<span>{t('topic.scratch')} · {scratch.length}</span></button>
+        {!folded.has('scratch') && <><p>{t('topic.scratchNote')}</p><ul className="topic-channel-members">{scratch.map(session => <li key={session.id} className="topic-session-row">
+          <button onClick={() => openSession(session)} title={session.cwd}><BackendAvatar backend={session.backend} small /><span className="topic-channel-member-name">{session.title}</span>{sessionState(session) !== 'idle' && <i className={`topic-session-state ${sessionState(session)}`} />}</button>
+          {projects.length > 0 && <select aria-label={t('topic.assign')} value="" onChange={event => { if (event.target.value) assign(session, event.target.value); }}><option value="">{t('topic.assign')}</option>{projects.map(project => <option key={project.id} value={project.id}>{project.title}</option>)}</select>}
+        </li>)}</ul></>}
+      </section>}
+    </nav> : <div className="topic-empty">{needle ? <><Search size={24} /><p>{t('topic.noMatch')}</p></> : showArchived ? <p>{t('topic.noArchived')}</p> : <><FolderKanban size={28} /><h3>{t('topic.firstTitle')}</h3><p>{t('topic.firstNote')}</p><button className="button primary small-button" onClick={publish}><Plus size={14} />{t('topic.publish')}</button></>}</div>}
     {(archivedCount > 0 || showArchived) && <button className="text-button topic-archive-toggle" onClick={() => setShowArchived(!showArchived)}><Archive size={13} />{showArchived ? t('topic.backToList') : t('topic.archivedCount', { count: archivedCount })}</button>}
   </div>;
 }
 
-type NewParticipant = { key: string; backend: Backend; title: string; cwd: string };
+type Placement = 'group' | 'worktree' | 'directory';
+type NewParticipant = { key: string; backend: Backend; title: string; cwd: string; placement: Placement };
 export type TopicDialogMode = { type: 'create' } | { type: 'add'; topic: Group } | { type: 'edit'; topic: Group };
 
-/** Publish a topic, add participants to one, or edit its title and post.
- * Existing contacts join as forks: their own chat continues untouched. */
+/** Register a project (a directory), add sessions to one, or edit its name and
+ * directory. Existing contacts join as forks: their own chat continues untouched;
+ * new agents start in the project directory, in a fresh worktree, or elsewhere. */
 export function TopicDialog({ mode, state, close, done, notify }: { mode: TopicDialogMode; state: AppState; close: () => void; done: (topic: Group, errors: string[]) => void; notify: (text: string) => void }) {
   const topic = mode.type === 'create' ? undefined : mode.topic;
   const [title, setTitle] = useState(topic?.title ?? '');
+  const [root, setRoot] = useState(topic?.workspace ?? state.defaultCwd);
   const [body, setBody] = useState(topic?.goal ?? '');
   const [picked, setPicked] = useState<string[]>([]);
   const [fresh, setFresh] = useState<NewParticipant[]>([]);
@@ -85,24 +117,25 @@ export function TopicDialog({ mode, state, close, done, notify }: { mode: TopicD
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const installed = state.backends.filter(backend => backend.installed);
-  const recentDirectory = useMemo(() => [...state.sessions].sort((a, b) => b.lastActivity.localeCompare(a.lastActivity)).find(session => session.cwd)?.cwd ?? state.defaultCwd, [state.sessions, state.defaultCwd]);
+  const projectRoot = (topic?.workspace ?? root).trim();
   const candidates = useMemo(() => state.sessions.filter(session => !session.archived && session.groupId !== topic?.id)
     .filter(session => `${session.title} ${session.cwd}`.toLowerCase().includes(filter.trim().toLowerCase()))
     .sort((a, b) => b.lastActivity.localeCompare(a.lastActivity)), [state.sessions, topic?.id, filter]);
-  const addFresh = () => setFresh(current => [...current, { key: crypto.randomUUID(), backend: installed[0]?.id ?? 'claude', title: '', cwd: recentDirectory }]);
+  const addFresh = () => setFresh(current => [...current, { key: crypto.randomUUID(), backend: installed[0]?.id ?? 'claude', title: '', cwd: projectRoot || state.defaultCwd, placement: projectRoot ? 'group' : 'directory' }]);
   const editing = mode.type === 'edit';
   const participants = picked.length + fresh.length;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault(); setError('');
-    if (fresh.some(item => !item.title.trim() || !item.cwd.trim())) { setError(t('topic.missingNew')); return; }
+    if (mode.type !== 'add' && !projectRoot) { setError(t('topic.rootRequired')); return; }
+    if (fresh.some(item => !item.title.trim() || (item.placement === 'directory' && !item.cwd.trim()))) { setError(t('topic.missingNew')); return; }
     setBusy(true);
     try {
       if (editing) {
-        const updated = await api<Group>(`/groups/${topic!.id}`, { title: title.trim() }, 'PATCH');
+        const updated = await api<Group>(`/groups/${topic!.id}`, { title: title.trim(), workspace: projectRoot }, 'PATCH');
         done(updated, []); return;
       }
-      const target = topic ?? await api<Group>('/groups', { kind: 'topic', title: title.trim(), goal: body.trim() });
+      const target = topic ?? await api<Group>('/groups', { kind: 'topic', title: title.trim(), goal: body.trim(), workspace: projectRoot });
       const joined: Session[] = [], errors: string[] = [];
       // Each participant joins independently; one that cannot fork does not stop the rest.
       for (const id of picked) {
@@ -111,12 +144,12 @@ export function TopicDialog({ mode, state, close, done, notify }: { mode: TopicD
         catch (cause) { errors.push(`${source.title}：${cause instanceof Error ? cause.message : t('topic.forkFailed')}`); }
       }
       for (const item of fresh) {
-        try { joined.push(await api<Session>('/sessions', { backend: item.backend, title: item.title.trim(), cwd: item.cwd.trim(), groupId: target.id, placement: 'directory', briefing: 'none' })); }
+        try { joined.push(await api<Session>('/sessions', { backend: item.backend, title: item.title.trim(), ...(item.placement === 'directory' ? { cwd: item.cwd.trim() } : {}), placement: item.placement, groupId: target.id, briefing: 'none' })); }
         catch (cause) { errors.push(`${item.title.trim()}：${cause instanceof Error ? cause.message : t('topic.createFailed')}`); }
       }
-      // The opening post is the topic's first message; a late joiner is asked to catch up.
+      // The project description is its first message; late joiners are asked to catch up.
       const text = topic ? t('topic.lateJoin') : body.trim() || title.trim();
-      if (!topic || (respond && joined.length)) {
+      if ((!topic && (body.trim() || joined.length)) || (topic && respond && joined.length)) {
         const result = await api<GroupMessage & { deliveryErrors?: { sessionId: string; error: string }[] }>(`/groups/${target.id}/messages`, { text, kind: joined.length ? 'task' : 'note', recipientIds: joined.map(session => session.id), deliverNow: joined.length > 0 });
         for (const failure of result.deliveryErrors ?? []) errors.push(`${joined.find(session => session.id === failure.sessionId)?.title ?? t('topic.someone')}：${failure.error}`);
       }
@@ -131,7 +164,8 @@ export function TopicDialog({ mode, state, close, done, notify }: { mode: TopicD
   return <ModalShell title={heading} subtitle={subtitle} close={busy ? () => {} : close} wide={mode.type !== 'edit'}><form className="topic-dialog" onSubmit={submit}>
     {mode.type !== 'add' && <>
       <label className="form-label">{t('topic.title')}<input autoFocus value={title} onChange={event => setTitle(event.target.value)} maxLength={120} required placeholder={t('topic.titlePlaceholder')} /></label>
-      {!editing && <label className="form-label">{t('topic.body')}<textarea value={body} onChange={event => setBody(event.target.value)} maxLength={30000} rows={6} placeholder={t('topic.bodyPlaceholder')} /></label>}
+      <DirectoryField label={t('topic.root')} value={root} onChange={setRoot} disabled={busy} help={t('topic.rootHelp')} />
+      {!editing && <label className="form-label">{t('topic.body')}<textarea value={body} onChange={event => setBody(event.target.value)} maxLength={30000} rows={4} placeholder={t('topic.bodyPlaceholder')} /></label>}
     </>}
     {!editing && <fieldset className="topic-participant-picker">
       <legend>{participants ? t('topic.picked', { count: participants }) : t('topic.picker')}</legend>
@@ -148,7 +182,8 @@ export function TopicDialog({ mode, state, close, done, notify }: { mode: TopicD
         <select aria-label={t('topic.backend')} value={item.backend} onChange={event => setFresh(current => current.map(entry => entry.key === item.key ? { ...entry, backend: event.target.value as Backend } : entry))}>{installed.map(backend => <option key={backend.id} value={backend.id}>{BACKEND[backend.id].short}</option>)}</select>
         <input aria-label={t('topic.newName')} placeholder={t('topic.newNamePlaceholder')} value={item.title} maxLength={120} onChange={event => setFresh(current => current.map(entry => entry.key === item.key ? { ...entry, title: event.target.value } : entry))} />
         <button type="button" className="icon-button" aria-label={t('topic.removeNew')} onClick={() => setFresh(current => current.filter(entry => entry.key !== item.key))}><Trash2 size={14} /></button>
-        <DirectoryField label={t('topic.directory')} value={item.cwd} onChange={cwd => setFresh(current => current.map(entry => entry.key === item.key ? { ...entry, cwd } : entry))} disabled={busy} />
+        {projectRoot && <div className="topic-placement" role="radiogroup" aria-label={t('topic.placement')}>{(['group', 'worktree', 'directory'] as const).map(value => <label key={value}><input type="radio" name={`placement-${item.key}`} checked={item.placement === value} disabled={busy || (value === 'worktree' && state.demo)} onChange={() => setFresh(current => current.map(entry => entry.key === item.key ? { ...entry, placement: value } : entry))} />{t(value === 'group' ? 'topic.placementGroup' : value === 'worktree' ? 'topic.placementWorktree' : 'topic.placementDirectory')}</label>)}</div>}
+        {item.placement === 'directory' && <DirectoryField label={t('topic.directory')} value={item.cwd} onChange={cwd => setFresh(current => current.map(entry => entry.key === item.key ? { ...entry, cwd } : entry))} disabled={busy} />}
       </div>)}
       <button type="button" className="text-button" disabled={!installed.length || busy} onClick={addFresh}><Plus size={13} />{t('topic.addNew')}</button>
       {mode.type === 'add' && <label className="checkbox-row"><input type="checkbox" checked={respond} onChange={event => setRespond(event.target.checked)} /><span>{t('topic.respond')}<small>{t('topic.respondNote')}</small></span></label>}

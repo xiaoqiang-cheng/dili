@@ -19,7 +19,7 @@ async function createGroup(request: import('@playwright/test').APIRequestContext
   return { group, members };
 }
 
-test('groups are contact-list cards with a tiled avatar; "+" starts a group chat with its prompt', async ({ page }) => {
+test('groups are contact-list cards with a tiled avatar; "+" starts a group chat with its prompt', async ({ page, request }) => {
   const { group } = await createGroup(page.request, '列表群聊');
   await page.goto('/#/contacts');
   const card = page.locator('.group-card').filter({ hasText: '列表群聊' });
@@ -34,12 +34,10 @@ test('groups are contact-list cards with a tiled avatar; "+" starts a group chat
   await expect(card).toBeVisible();
   await expect(page.getByLabel('群组消息')).toBeVisible();
 
-  await page.getByRole('button', { name: '新建', exact: true }).click();
-  await page.getByRole('menuitem', { name: '发起群聊', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: '创建协作群组' });
-  await expect(dialog.getByLabel('群 prompt')).toHaveValue(/你对任务的最后回答会自动显示在群里/);
-  await dialog.getByLabel('群组名称').fill('新建群聊回归');
-  await dialog.getByRole('button', { name: '创建群组', exact: true }).click();
+  // Group chats are being retired: the create menu no longer offers them, so
+  // the regression seeds one through the API and checks the card and member flow.
+  const stateNow = await (await request.get('/api/state')).json() as { defaultCwd: string };
+  await request.post('/api/groups', { data: { title: '新建群聊回归', goal: '', workspace: stateNow.defaultCwd }, headers: await mutationHeaders(request) });
   await expect(page.locator('.group-card').filter({ hasText: '新建群聊回归' })).toBeVisible();
   await page.getByRole('button', { name: '添加成员', exact: true }).first().click();
   const member = page.getByRole('dialog', { name: '添加群组成员' });

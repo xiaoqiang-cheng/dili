@@ -122,6 +122,18 @@ export class Store {
     const updatedAt = new Date(Math.max(Date.now(), Date.parse(group.updatedAt) + 1)).toISOString();
     return this.put('groups', { ...group, ...patch, updatedAt });
   }
+  /** Registering a project adopts the loose sessions working inside its directory.
+   * Sessions already in a group are left alone. Returns how many moved. */
+  attachSessionsUnder(groupId: string, root: string): number {
+    const base = root.replace(/[\\/]+$/, '');
+    let moved = 0;
+    for (const item of this.sessions()) {
+      if (item.groupId || item.archived) continue;
+      const cwd = item.cwd.replace(/[\\/]+$/, '');
+      if (cwd === base || cwd.startsWith(base + '/') || cwd.startsWith(base + '\\')) { this.updateSession(item.id, { groupId }); moved++; }
+    }
+    return moved;
+  }
   groupDetail(id: string, options: { before?: number; since?: string } = {}): GroupDetail {
     const group = this.group(id);
     if (!group) throw new Error('群组不存在');
