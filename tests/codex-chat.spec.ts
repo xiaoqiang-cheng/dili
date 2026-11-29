@@ -817,6 +817,39 @@ test('a late image upload merges into a reopened draft without replacing new att
   expect(app.requests.filter(item=>item.path === 'messages')).toEqual([]);
 });
 
+test('a full image draft keeps the field above small thumbnails and the tool row inside the composer', async ({ page }) => {
+  const app = await fixture(page);
+  const images = Array.from({ length: 8 }, (_, index) => ({ id: `draft-image-${index}`, name: `shot-${index}.png`, type: 'image/png', size: 68 }));
+  let uploaded = 0;
+  // One request per file, in order: hand out a distinct attachment for each.
+  await page.route(`**/api/sessions/${app.contact.id}/attachments`, route => route.fulfill({ status: 201, json: images[Math.min(uploaded++, images.length - 1)] }));
+  await app.open();
+  await page.locator('.image-composer input[type=file]').setInputFiles(images.map(image => ({ name: image.name, mimeType: image.type, buffer: Buffer.from([137, 80, 78, 71]) })));
+  const figures = page.getByLabel('待发送图片').locator('figure');
+  await expect(figures).toHaveCount(8);
+  const field = page.getByLabel('给 Codex 发送消息');
+  const fieldBox = (await field.boundingBox())!;
+  const thumbsBox = (await page.locator('.composer-attachments').boundingBox())!;
+  // The field is never squashed by the draft, and the draft sits below it.
+  expect(fieldBox.height).toBeGreaterThanOrEqual(40);
+  expect(thumbsBox.y).toBeGreaterThanOrEqual(fieldBox.y + fieldBox.height);
+  // Eight thumbnails stay on one scrollable row instead of stacking rows.
+  expect(thumbsBox.height).toBeLessThanOrEqual(56);
+  const first = (await figures.first().boundingBox())!;
+  const last = (await figures.last().boundingBox())!;
+  expect(Math.abs(last.y - first.y)).toBeLessThanOrEqual(1);
+  // The tool row and any settings row still sit inside the resizable composer.
+  const composer = (await page.locator('.resizable-composer').boundingBox())!;
+  const footer = (await page.locator('.codex-composer-footer').boundingBox())!;
+  expect(footer.y + footer.height).toBeLessThanOrEqual(composer.y + composer.height + 1);
+  const settingsBox = await page.locator('.agent-chat-quick-settings').boundingBox();
+  if (settingsBox) expect(settingsBox.y + settingsBox.height).toBeLessThanOrEqual(composer.y + composer.height + 1);
+  expect(await page.locator('.codex-composer').evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(2);
+  await field.fill('图片已就绪');
+  await expect(field).toHaveValue('图片已就绪');
+  await page.screenshot({ path: 'artifacts/codex-chat-draft-images.png' });
+});
+
 for (const backend of ['codex', 'claude'] as const) test(`${backend} unified native settings preserve drafts, confirm changes, handle rejection and fit mobile`, async ({ page }) => {
   const app = await fixture(page, backend);
   let nativeSettings = { nativeSessionId: 'exact-native-thread', version: 'settings-1', model: 'native-model', models: [{ id: 'native-model', label: 'Native Model' }, { id: 'native-other', label: 'Native Other', description: 'Native-provided choice' }], permission: 'native-default', permissions: [{ id: 'native-default', label: 'Native Default' }, { id: 'native-plan', label: 'Native Plan' }], scope: '当前原生执行器的设置' };
