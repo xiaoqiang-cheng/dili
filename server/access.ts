@@ -120,6 +120,8 @@ export const ROUTES: Route[] = [
   { method: 'POST', path: '/api/groups', access: 'owner' },
   { method: 'POST', path: '/api/groups/:id/proposals/:proposal', access: 'owner' },
   { method: 'GET', path: '/api/im', access: 'owner' },
+  { method: 'GET', path: '/api/coordinator', access: 'owner' },
+  { method: 'PATCH', path: '/api/coordinator', access: 'owner' },
   { method: 'POST', path: '/api/im/feishu', access: 'local' },
   { method: 'DELETE', path: '/api/im/feishu', access: 'local' },
   { method: 'POST', path: '/api/im/:kind/pair', access: 'local' },

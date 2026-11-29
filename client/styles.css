@@ -1004,3 +1004,8 @@ select { height: 34px; padding: 0 28px 0 10px; border: 1px solid var(--line-stro
 .im-help { margin-top: 8px; font-size: 12.5px; }
 .im-help ol { margin: 6px 0 0 18px; display: grid; gap: 4px; color: var(--muted); }
 .im-commands { line-height: 1.7; }
+
+/* 嘀哩's default API source and model in settings. */
+.coordinator-settings-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 10px; align-items: end; margin: 8px 0 4px; }
+.coordinator-settings-form select, .coordinator-settings-form input { width: 100%; min-width: 0; }
+@media (max-width: 640px) { .coordinator-settings-form { grid-template-columns: 1fr; } }

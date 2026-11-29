@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Download, ExternalLink, LoaderCircle, Power, RefreshCw, TerminalSquare } from 'lucide-react';
+import { Bot, Download, ExternalLink, LoaderCircle, Power, RefreshCw, TerminalSquare } from 'lucide-react';
+import type { CoordinatorInfo, CoordinatorSettings, CoordinatorSource } from '../shared/types';
 import type { AgentSetupInfo, SetupAction, StartupStatus } from '../shared/setup';
 import type { ShellTerminal } from '../shared/shell';
 import { api } from './api';
@@ -77,5 +78,46 @@ export function StartupSettings({ local }: { local: boolean }) {
     {!local && <p className="backend-note">请在本机更改自动启动设置。</p>}
     {error && <p role="alert" className="setup-message">{error}</p>}
     <button className="text-button" disabled={busy} onClick={() => void load()}><RefreshCw size={13} />重新检测</button>
+  </section>;
+}
+
+const SOURCES: CoordinatorSource[] = ['dsh', 'pi'];
+export const sourceLabel = (source: CoordinatorSource) => t(source === 'dsh' ? 'coordinator.sourceLabel.dsh' : 'coordinator.sourceLabel.pi');
+
+/** Which managed API 嘀哩 borrows by default. The list only offers sources that
+ * have a key; an explicit source without one is kept and shown as unavailable. */
+export function CoordinatorSettingsCard({ coordinator }: { coordinator: CoordinatorInfo | null | undefined }) {
+  const [settings, setSettings] = useState<CoordinatorSettings | null>(null);
+  const [source, setSource] = useState<CoordinatorSource | ''>('');
+  const [model, setModel] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const load = async () => {
+    try { const result = await api<{ settings: CoordinatorSettings }>('/coordinator'); setSettings(result.settings); setSource(result.settings.source ?? ''); setModel(result.settings.model ?? ''); }
+    catch (cause) { setMessage(cause instanceof Error ? cause.message : t('coordinator.loadFailed')); }
+  };
+  useEffect(() => { void load(); }, []);
+  const save = async () => {
+    setBusy(true); setMessage('');
+    try { const result = await api<{ settings: CoordinatorSettings }>('/coordinator', { source: source || null, model: model.trim() || null }, 'PATCH'); setSettings(result.settings); setMessage(t('coordinator.saved')); }
+    catch (cause) { setMessage(cause instanceof Error ? cause.message : t('coordinator.saveFailed')); }
+    finally { setBusy(false); }
+  };
+  const sources = coordinator?.sources ?? [];
+  const chosen = source ? sources.find(item => item.id === source) : sources[0];
+  const dirty = !!settings && ((settings.source ?? '') !== source || (settings.model ?? '') !== model.trim());
+  return <section className="backend-setting-card" aria-label={t('coordinator.settingsTitle')}>
+    <div className="backend-setting-title"><Bot size={20} /><div><h2>{t('coordinator.settingsTitle')}</h2><p>{t('coordinator.settingsNote')}</p></div></div>
+    <p className="backend-note">{coordinator ? t('coordinator.effective', { source: sourceLabel(coordinator.backend as CoordinatorSource), model: coordinator.model }) : t('coordinator.notReady')}</p>
+    <div className="coordinator-settings-form">
+      <label className="form-label">{t('coordinator.source')}<select value={source} disabled={busy || !settings} onChange={event => setSource(event.target.value as CoordinatorSource | '')}>
+        <option value="">{t('coordinator.sourceAuto')}</option>
+        {SOURCES.map(id => <option key={id} value={id} disabled={!sources.some(item => item.id === id) && id !== source}>{sourceLabel(id)}{sources.some(item => item.id === id) ? '' : ' · ' + t('coordinator.notReadyShort')}</option>)}
+      </select></label>
+      <label className="form-label">{t('coordinator.model')}<input value={model} disabled={busy || !settings} maxLength={100} placeholder={chosen ? t('coordinator.modelPlaceholder', { model: chosen.model }) : ''} onChange={event => setModel(event.target.value)} /></label>
+      <button className="button secondary small-button" disabled={busy || !dirty} onClick={() => void save()}>{busy ? <LoaderCircle size={14} className="spin" /> : null}{t('coordinator.save')}</button>
+    </div>
+    {source && !sources.some(item => item.id === source) && <p className="backend-note">{t('coordinator.sourceUnavailable')}</p>}
+    {message && <p role="status" className="setup-message">{message}</p>}
   </section>;
 }

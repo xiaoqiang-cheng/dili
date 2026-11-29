@@ -15,8 +15,10 @@ export type CoordinatorTrigger =
 
 export interface CoordinatorOptions {
   store: Store;
-  /** The configured API, or null when none is set up. */
-  api(): Promise<Omit<LlmApi, 'model'> & { model?: string } | null>;
+  /** The configured API for a project's 嘀哩 (the default when no project is
+   * given), or null when none is set up. The server resolves the owner's
+   * default and the project's override; the coordinator never picks a source. */
+  api(groupId?: string): Promise<Omit<LlmApi, 'model'> & { model?: string } | null>;
   model?: string;
   backends(): BackendInfo[];
   defaultCwd(): string;
@@ -83,7 +85,7 @@ export class Coordinator {
     const { store } = this.options;
     const configured = await this.options.api().catch(() => null);
     if (!configured || this.closed) return null;
-    const api: LlmApi = { baseUrl: configured.baseUrl, apiKey: configured.apiKey, model: this.options.model ?? COORDINATOR_MODEL };
+    const api: LlmApi = { baseUrl: configured.baseUrl, apiKey: configured.apiKey, model: configured.model ?? this.options.model ?? COORDINATOR_MODEL };
     const projects = () => store.groups().filter(item => !item.archived).map(item => {
       const members = this.members(item.id);
       return { id: item.id, title: item.title, directory: item.workspace ?? '', sessions: members.length, working: members.filter(member => member.status === 'running').map(member => member.title), last: item.lastMessage ? `${item.lastMessage.senderName}：${clip(item.lastMessage.text, 120)}` : '' };
@@ -147,12 +149,12 @@ export class Coordinator {
     const channel = triggers.find(item => item.channel)?.channel;
     const answer = store.addCoordinatorMessage(groupId, { text: '', pending: true, sourceMessageId: source?.messageId ?? null });
     this.options.onChange();
-    const configured = await this.options.api().catch(() => null);
+    const configured = await this.options.api(groupId).catch(() => null);
     if (!configured) {
       this.finish(answer.id, '嘀哩还没有可用的模型：请先在「连接与能力」里给 DeepSeek Harness 或 Pi 配置 API（地址、模型和 Key），嘀哩会复用它。', triggers, true);
       return;
     }
-    const api: LlmApi = { baseUrl: configured.baseUrl, apiKey: configured.apiKey, model: this.options.model ?? COORDINATOR_MODEL };
+    const api: LlmApi = { baseUrl: configured.baseUrl, apiKey: configured.apiKey, model: configured.model ?? this.options.model ?? COORDINATOR_MODEL };
     const state = { dispatched: 0, proposed: 0, actions: [] as string[] };
     const messages: LlmMessage[] = [
       { role: 'system', content: coordinatorRules(channel) },

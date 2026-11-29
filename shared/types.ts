@@ -157,6 +157,8 @@ export interface Group {
   prompt?: string;
   /** Shared working directory for members; isolated worktrees branch from its repository. */
   workspace?: string;
+  /** This project's 嘀哩 overrides the default API source and / or model. */
+  bot?: CoordinatorSettings;
   pinned?: boolean;
   /** Hide from active contacts without deleting history or changing members. */
   archived?: boolean;
@@ -268,7 +270,15 @@ export interface Activity {
 
 /** The project coordinator (嘀哩) as the page shows it: the agent whose API it
  * borrows, so its avatar is that agent's; null until an API is configured. */
-export interface CoordinatorInfo { backend: Backend; model: string }
+/** Where 嘀哩 can borrow an API from: the managed providers Dili configures. */
+export type CoordinatorSource = 'dsh' | 'pi';
+/** The owner's default choice; empty fields mean "first available" and that source's default model. */
+export interface CoordinatorSettings { source?: CoordinatorSource; model?: string }
+export interface CoordinatorInfo {
+  backend: Backend; model: string;
+  /** Every source with a usable key, with the model 嘀哩 would use on it by default. */
+  sources: { id: CoordinatorSource; model: string }[];
+}
 
 export interface AppState {
   /** Order snapshots across HTTP and SSE; a new process has a new instance ID. */

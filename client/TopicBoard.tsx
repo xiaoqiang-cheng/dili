@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { Archive, ArchiveRestore, ChevronDown, ChevronRight, FolderGit2, FolderKanban, GitFork, Hash, LoaderCircle, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react';
-import type { AppState, Backend, CoordinatorInfo, Group, GroupMessage, Session } from '../shared/types';
+import type { AppState, Backend, CoordinatorInfo, CoordinatorSource, Group, GroupMessage, Session } from '../shared/types';
+import { projectCoordinator } from '../shared/coordinator-model';
 import CoordinatorAvatar from './CoordinatorAvatar';
 import { api } from './api';
 import { BACKEND, BackendAvatar } from './App';
@@ -65,6 +66,7 @@ export function TopicList({ topics, sessions, coordinator, activeId, showArchive
         const active = topic.id === activeId;
         // A search or the active project always shows through a folded one.
         const closed = folded.has(topic.id) && !needle && !active;
+        const bot = projectCoordinator(topic.bot, coordinator ?? null);
         const working = members.some(member => member.status === 'running');
         const waiting = members.some(member => sessionState(member) === 'waiting' || sessionState(member) === 'error');
         const trees = sessionsByWorktree(members);
@@ -83,7 +85,7 @@ export function TopicList({ topics, sessions, coordinator, activeId, showArchive
             <button className="icon-button" aria-label={t(topic.pinned ? 'topic.unpin' : 'topic.pin')} title={t(topic.pinned ? 'topic.unpin' : 'topic.pin')} onClick={() => pin(topic)}>{topic.pinned ? <PinOff size={12} /> : <Pin size={12} />}</button>
             <button className="icon-button" aria-label={t(topic.archived ? 'topic.restore' : 'topic.archive')} title={t(topic.archived ? 'topic.restore' : 'topic.archive')} onClick={() => archive(topic)}>{topic.archived ? <ArchiveRestore size={12} /> : <Archive size={12} />}</button>
           </span>
-          {!closed && <ul className="topic-channel-members topic-coordinator-line"><li className="topic-session-row"><button onClick={() => open(topic.id)} title={coordinator ? `${t('coordinator.name')} · ${coordinator.model}` : t('coordinator.notReady')}><CoordinatorAvatar coordinator={coordinator} small /><span className="topic-channel-member-name">{t('coordinator.name')}</span><small className="topic-row-note">{coordinator ? coordinator.model : t('coordinator.notReadyShort')}</small></button></li></ul>}
+          {!closed && <ul className="topic-channel-members topic-coordinator-line"><li className="topic-session-row"><button onClick={() => open(topic.id)} title={bot ? `${t('coordinator.name')} · ${bot.model}` : t('coordinator.notReady')}><CoordinatorAvatar coordinator={bot} small /><span className="topic-channel-member-name">{t('coordinator.name')}</span><small className="topic-row-note">{bot ? bot.model : t('coordinator.notReadyShort')}</small></button></li></ul>}
           {!closed && members.length > 0 && trees.map(tree => <div key={tree.key}>
             {trees.length > 1 && <div className="topic-worktree-head" title={tree.branch ?? topic.workspace}><FolderGit2 size={11} />{tree.label}</div>}
             <ul className="topic-channel-members" aria-label={t('topic.members', { count: tree.sessions.length })}>{tree.sessions.map(sessionRow)}</ul>
@@ -115,6 +117,8 @@ export function TopicDialog({ mode, state, close, done, notify }: { mode: TopicD
   const topic = mode.type === 'create' ? undefined : mode.topic;
   const [title, setTitle] = useState(topic?.title ?? '');
   const [root, setRoot] = useState(topic?.workspace ?? state.defaultCwd);
+  const [botSource, setBotSource] = useState<CoordinatorSource | ''>(topic?.bot?.source ?? '');
+  const [botModel, setBotModel] = useState(topic?.bot?.model ?? '');
   const [body, setBody] = useState(topic?.goal ?? '');
   const [picked, setPicked] = useState<string[]>([]);
   const [fresh, setFresh] = useState<NewParticipant[]>([]);
@@ -130,6 +134,9 @@ export function TopicDialog({ mode, state, close, done, notify }: { mode: TopicD
   const addFresh = () => setFresh(current => [...current, { key: crypto.randomUUID(), backend: installed[0]?.id ?? 'claude', title: '', cwd: projectRoot || state.defaultCwd, placement: projectRoot ? 'group' : 'directory' }]);
   const editing = mode.type === 'edit';
   const participants = picked.length + fresh.length;
+  const sources = state.coordinator?.sources ?? [];
+  const botPatch = botSource || botModel.trim() ? { ...(botSource ? { source: botSource } : {}), ...(botModel.trim() ? { model: botModel.trim() } : {}) } : null;
+  const botDefaultModel = (botSource ? sources.find(item => item.id === botSource) : sources.find(item => item.id === state.coordinator?.backend))?.model;
 
   const submit = async (event: FormEvent) => {
     event.preventDefault(); setError('');
@@ -138,10 +145,10 @@ export function TopicDialog({ mode, state, close, done, notify }: { mode: TopicD
     setBusy(true);
     try {
       if (editing) {
-        const updated = await api<Group>(`/groups/${topic!.id}`, { title: title.trim(), workspace: projectRoot }, 'PATCH');
+        const updated = await api<Group>(`/groups/${topic!.id}`, { title: title.trim(), workspace: projectRoot, bot: botPatch }, 'PATCH');
         done(updated, []); return;
       }
-      const target = topic ?? await api<Group>('/groups', { kind: 'topic', title: title.trim(), goal: body.trim(), workspace: projectRoot });
+      const target = topic ?? await api<Group>('/groups', { kind: 'topic', title: title.trim(), goal: body.trim(), workspace: projectRoot, ...(botPatch ? { bot: botPatch } : {}) });
       const joined: Session[] = [], errors: string[] = [];
       // Each participant joins independently; one that cannot fork does not stop the rest.
       for (const id of picked) {
@@ -172,6 +179,14 @@ export function TopicDialog({ mode, state, close, done, notify }: { mode: TopicD
       <label className="form-label">{t('topic.title')}<input autoFocus value={title} onChange={event => setTitle(event.target.value)} maxLength={120} required placeholder={t('topic.titlePlaceholder')} /></label>
       <DirectoryField label={t('topic.root')} value={root} onChange={setRoot} disabled={busy} help={t('topic.rootHelp')} />
       {!editing && <label className="form-label">{t('topic.body')}<textarea value={body} onChange={event => setBody(event.target.value)} maxLength={30000} rows={4} placeholder={t('topic.bodyPlaceholder')} /></label>}
+      <fieldset className="topic-bot-picker"><legend>{t('topic.bot')}</legend>
+        <select aria-label={t('topic.bot')} value={botSource} disabled={busy} onChange={event => setBotSource(event.target.value as CoordinatorSource | '')}>
+          <option value="">{state.coordinator ? t('topic.botDefault', { source: t(state.coordinator.backend === 'pi' ? 'coordinator.sourceLabel.pi' : 'coordinator.sourceLabel.dsh'), model: state.coordinator.model }) : t('topic.botDefaultNone')}</option>
+          {(['dsh', 'pi'] as const).map(id => <option key={id} value={id} disabled={!sources.some(item => item.id === id) && id !== botSource}>{t(id === 'pi' ? 'coordinator.sourceLabel.pi' : 'coordinator.sourceLabel.dsh')}{sources.some(item => item.id === id) ? '' : ' · ' + t('coordinator.notReadyShort')}</option>)}
+        </select>
+        <input aria-label={t('topic.botModel')} value={botModel} maxLength={100} disabled={busy} placeholder={botDefaultModel ? t('coordinator.modelPlaceholder', { model: botDefaultModel }) : t('topic.botModel')} onChange={event => setBotModel(event.target.value)} />
+        <small>{t('topic.botHelp')}</small>
+      </fieldset>
     </>}
     {!editing && <fieldset className="topic-participant-picker">
       <legend>{participants ? t('topic.picked', { count: participants }) : t('topic.picker')}</legend>

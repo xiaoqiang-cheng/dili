@@ -122,10 +122,10 @@ test('the coordinator is part of the snapshot and only an actual change produces
   publisher.setCoordinator(null);
   assert.equal(publisher.snapshot().revision, before, 'same value, no new revision');
   assert.equal(publisher.takePatch(), null);
-  publisher.setCoordinator({ backend: 'dsh', model: 'deepseek-v4-flash' });
+  publisher.setCoordinator({ backend: 'dsh', model: 'deepseek-v4-flash', sources: [] });
   assert.deepEqual(publisher.takePatch()?.coordinator, { backend: 'dsh', model: 'deepseek-v4-flash' });
   assert.deepEqual(publisher.snapshot().coordinator, { backend: 'dsh', model: 'deepseek-v4-flash' });
-  publisher.setCoordinator({ backend: 'dsh', model: 'deepseek-v4-flash' });
+  publisher.setCoordinator({ backend: 'dsh', model: 'deepseek-v4-flash', sources: [] });
   assert.equal(publisher.takePatch(), null);
   store.close();
 });

@@ -15,6 +15,15 @@
 - 验证：`server/coordinator.test.ts` 新增 2 项（路由成功 / 反问 / 无模型；hub 的未固定、反问不投递、固定与取消、回退）；`npm test` 全量通过；`tests/topics.spec.ts` 通过。
 - 未做：IM 里的审批提醒仍按“聊天最近交给的项目”推送；多设备同一聊天的固定状态按渠道绑定保存。
 
+## 2026-11-30：嘀哩的默认 API 来源与模型可在设置里选，项目可单独改
+
+- `server/coordinator-config.ts`：默认 = 设置里保存的来源（否则第一个有 Key 的受管 provider）+ 保存的模型（否则 dsh 用 `deepseek-v4-flash`、Pi 用它自己配置的模型；`SESSIONDECK_COORDINATOR_MODEL` 仍强制覆盖）。项目 `Group.bot { source?, model? }` 覆盖来源与模型；**显式选了没有 Key 的来源就解析为 null**，项目显示“未配置”，不悄悄换到别的 provider。
+- `GET/PATCH /api/coordinator`（owner）：读写默认设置；返回里只有来源与模型，没有 Key。`POST/PATCH /api/groups` 接受 `bot`（`null` 清除）。
+- `AppState.coordinator` 增加 `sources[]`（每个可用来源与其默认模型），客户端用 `shared/coordinator-model.ts` 的 `projectCoordinator()` 解析每个项目实际用的嘀哩：项目栏、项目对话里的头像与模型名按项目显示。
+- 设置「连接与能力」新增「嘀哩使用的模型」卡片；新建 / 编辑项目对话框新增「项目嘀哩」来源 + 模型。
+- 三问：1）来源只有受管 provider（dsh / Pi），因为只有它们的 Key 是 Dili 自己写入、能读到的；Claude / Codex 的登录态不能借用，候选里不列。2）与会话后端无关。3）头像与模型名来自服务端解析结果，设置卡片显示“当前：来源 · 模型”，无 Key 时显示未配置。
+- 验证：`server/coordinator-config.test.ts` 4 项、`shared/coordinator-model.test.ts` 2 项；相关单测 51 项通过；`tests/topics.spec.ts` 浏览器回归。
+
 ## 2026-11-30：diff 行批注一次性回发到会话（蓝图 2.4）
 
 - `client/diff-notes.ts`：批注 `{ path, side: old|new, line, code, text }` 按工作区存在本标签页的 `sessionStorage`（上限 50 条）；`composeReviewMessage()` 把所有批注按文件分组、按行号排序，带 `文件:行号` 与那一行的引用，合成一条 Markdown 消息；`reviewTargets()` 先列同目录的会话，再列同项目，再列其它运行中的。

@@ -56,7 +56,8 @@ import { CodexBridge } from './codex.ts';
 import { ClaudeChatBridge, probeClaudeModels } from './claude-chat.ts';
 import { TopicMirror } from './topic-mirror.ts';
 import { CLAUDE_ALLOWED_TOOLS, McpTokens, claudeMcpConfig, createMcpHandler } from './mcp.ts';
-import { COORDINATOR_MODEL, Coordinator } from './coordinator.ts';
+import { Coordinator } from './coordinator.ts';
+import { CoordinatorConfig, parseCoordinatorSettings } from './coordinator-config.ts';
 import { ImHub, type ImBinding } from './im/hub.ts';
 import { FeishuChannel, type FeishuCredentials } from './im/feishu.ts';
 import { WeixinChannel, type WeixinAccount } from './im/weixin.ts';
@@ -75,7 +76,7 @@ import { ChatSubmissions } from './chat-submissions.ts';
 import { registerAgentChat } from './chat-api.ts';
 import { createAgentChatAdapters } from './agents/chat.ts';
 import { MAX_TERMINAL_IMAGE_BYTES, TERMINAL_IMAGE_TYPES, type TerminalImageType } from '../shared/terminal-images.ts';
-import type { Backend, BackendInfo, GroupDirectoryResult, MemberWorktree, NativeSettings, Session, AppState, SessionStatus, ConversationTranscript, DiscoveredSession, GroupMessage, ImChannelKind } from '../shared/types.ts';
+import type { Backend, BackendInfo, CoordinatorSettings, GroupDirectoryResult, MemberWorktree, NativeSettings, Session, AppState, SessionStatus, ConversationTranscript, DiscoveredSession, GroupMessage, ImChannelKind } from '../shared/types.ts';
 import { normalizeClaudePermission } from '../shared/permissions.ts';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -226,10 +227,18 @@ const groupReplies = new GroupReplies({
 });
 // Dili's own topic coordinator (嘀哩). It reuses the API the user configured
 // for dsh/Pi and has topic tools only: no shell, no files.
+// Which managed API 嘀哩 borrows (default + per-project override): see coordinator-config.ts.
+const coordinatorSettings = (): CoordinatorSettings => auth.setting<CoordinatorSettings>('coordinator') ?? {};
+const coordinatorConfig = new CoordinatorConfig({
+  settings: coordinatorSettings,
+  managedApi: only => demo ? Promise.resolve(null) : agentSetup.managedApi(only),
+  managedSources: () => demo ? Promise.resolve([]) : agentSetup.managedSources(),
+  projectBot: groupId => store.group(groupId)?.bot,
+  ...(process.env.SESSIONDECK_COORDINATOR_MODEL?.trim() ? { envModel: process.env.SESSIONDECK_COORDINATOR_MODEL.trim() } : {}),
+});
 const coordinator = new Coordinator({
   store,
-  api: async () => demo ? null : agentSetup.managedApi(),
-  ...(process.env.SESSIONDECK_COORDINATOR_MODEL?.trim() ? { model: process.env.SESSIONDECK_COORDINATOR_MODEL.trim() } : {}),
+  api: groupId => coordinatorConfig.api(groupId),
   backends: () => backends,
   defaultCwd: () => process.cwd(),
   readTranscript: item => conversations.readLatest(item),
@@ -296,10 +305,17 @@ const publisher = new StatePublisher(store, { instanceId, backends, defaultCwd: 
  * whenever a backend's API config can have changed. */
 async function refreshCoordinatorInfo() {
   if (demo) return;
-  const api = await agentSetup.managedApi().catch(() => null);
-  publisher.setCoordinator(api ? { backend: api.source, model: process.env.SESSIONDECK_COORDINATOR_MODEL?.trim() || COORDINATOR_MODEL } : null);
+  publisher.setCoordinator(await coordinatorConfig.info());
   scheduleBroadcast();
 }
+const botPatch = (value: unknown) => parseCoordinatorSettings(value, fail);
+app.get('/api/coordinator', async (_req, res) => res.json({ settings: coordinatorSettings(), coordinator: await coordinatorConfig.info() }));
+app.patch('/api/coordinator', async (req, res) => {
+  const next = botPatch(req.body) ?? {};
+  auth.setSetting('coordinator', next);
+  await refreshCoordinatorInfo();
+  res.json({ settings: next, coordinator: await coordinatorConfig.info() });
+});
 const replay = new SseReplayBuffer();
 
 function state(): AppState {
@@ -1663,14 +1679,16 @@ app.post('/api/groups', (req, res) => {
   const created = store.addGroup(text(req.body.title, '项目名称'), text(req.body.goal ?? '', '项目说明', 30_000, false));
   const prompt = text(req.body.prompt ?? '', '项目 prompt', 8000, false);
   const workspace = req.body.workspace ? directory(req.body.workspace) : undefined;
-  const group = prompt || workspace ? store.updateGroup(created.id, { ...(prompt ? { prompt } : {}), ...(workspace ? { workspace } : {}) }) : created;
+  const bot = 'bot' in req.body ? botPatch(req.body.bot) : undefined;
+  const group = prompt || workspace || bot ? store.updateGroup(created.id, { ...(prompt ? { prompt } : {}), ...(workspace ? { workspace } : {}), ...(bot ? { bot } : {}) }) : created;
   // A project adopts the loose sessions already working in its directory.
   const adopted = workspace ? store.attachSessionsUnder(group.id, workspace) : 0;
   store.activity(null, 'group', `创建了项目 ${group.title}${adopted ? `，归入 ${adopted} 个会话` : ''}`); broadcast(); res.status(201).json(group);
 });
 app.patch('/api/groups/:id', (req, res) => {
-  const patch: { title?: string; goal?: string; prompt?: string; workspace?: string; pinned?: boolean; archived?: boolean } = {};
+  const patch: { title?: string; goal?: string; prompt?: string; workspace?: string; bot?: CoordinatorSettings; pinned?: boolean; archived?: boolean } = {};
   if ('title' in req.body) patch.title = text(req.body.title, '项目名称');
+  if ('bot' in req.body) patch.bot = botPatch(req.body.bot);
   if ('goal' in req.body) patch.goal = text(req.body.goal, '项目说明', 30_000, false);
   if ('prompt' in req.body) patch.prompt = text(req.body.prompt ?? '', '项目 prompt', 8000, false);
   if ('workspace' in req.body) patch.workspace = req.body.workspace ? directory(req.body.workspace) : '';
@@ -1814,12 +1832,12 @@ function imChannelState(kind: ImChannelKind, state: { state: ImChannelState['sta
     chats: Object.values(binding.chats).map(chat => ({ topic: store.group(chat.topicId)?.title ?? '已删除的话题' })), ...(pair ? { pairCode: pair } : {}) };
 }
 app.get('/api/im', async (_req, res) => {
-  const api = demo ? null : await agentSetup.managedApi().catch(() => null);
+  const api = await coordinatorConfig.base();
   const feishuState = feishu.status(), weixinState = weixin.status();
   const status: ImStatus = {
     feishu: { ...imChannelState('feishu', feishuState), ...(feishuSettings()?.appId ? { appId: feishuSettings()!.appId } : {}), ...(feishuState.botName ? { botName: feishuState.botName } : {}) },
     weixin: { ...imChannelState('weixin', weixinState), ...(weixinState.qr ? { qr: weixinState.qr } : {}), ...(weixinState.login ? { login: weixinState.login } : {}), ...(weixinState.account ? { account: weixinState.account } : {}) },
-    coordinator: api ? { model: process.env.SESSIONDECK_COORDINATOR_MODEL?.trim() || COORDINATOR_MODEL, source: api.source } : null,
+    coordinator: api ? { model: api.model, source: api.api.source } : null,
   };
   res.json(status);
 });

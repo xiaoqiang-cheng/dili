@@ -44,3 +44,9 @@
 - 不要在嘀哩里缓存对话历史：一旦有第二份记忆，就会和话题里的真实消息不一致。需要更多上下文时改快照或加读取工具。
 - `[#n]` 是全局 rowid，跨话题唯一但不连续；`read_message` 只返回当前话题的消息。
 - 测试用脚本化的假模型（`server/coordinator.test.ts`），不要在单测里调用真实接口。
+
+## 模型来源（2026-11-30）
+
+- 嘀哩不保存自己的 Key，只借用 `agentSetup.managedApi(source)`：dsh 的凭据文件或 Pi 的 `auth.json`。设置里的默认与项目的 `Group.bot` 覆盖都经 `CoordinatorConfig` 解析；`api(groupId)` 返回完整 `LlmApi`，`Coordinator` 自己不选来源。
+- 显式指定的来源没有 Key 时返回 null，而不是换一个来源：否则头像会显示一个并没有在用的 agent。
+- `CoordinatorInfo.sources` 只带来源与默认模型，供客户端的 `projectCoordinator()` 解析每个项目的头像；Key 永远不进状态快照。
