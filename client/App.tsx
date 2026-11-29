@@ -727,7 +727,7 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
             editWorkspacePermissions={() => setModal({ type: 'groupDirectories', group: currentGroup })}
             removeMember={(member) => { const where = '项目'; if (window.confirm(`将「${member.title}」移出${where}？会话和私聊记录会保留。`)) void run(`leave:${member.id}`, () => api(`/sessions/${member.id}`, { groupId: null }, 'PATCH'), `已移出${where}`); }}
             markRead={markGroupRead} back={() => navigate('topics')} openWorkspace={(member) => preview.openExplorer(member)} notify={notify} />}
-      </> : topicView ? <div className="conversation-welcome"><FolderKanban size={40} strokeWidth={1.5} /><h2>选择一个项目，或注册新项目</h2><p>一个目录就是一个项目。在项目里直接说需求，嘀哩会派给合适的会话或提议新建；也可以点开任何一个会话直接对话。</p><button className="button primary small-button" onClick={() => setModal({ type: 'topic', mode: { type: 'create' } })}><Plus size={14} />发布话题</button></div> : <div className="conversation-welcome"><BrandMark size={42} /><h2>选择一个会话，继续工作</h2><p>你的 Agent、上下文和工作目录，都在左侧。</p></div>}
+      </> : topicView ? <div className="conversation-welcome"><FolderKanban size={40} strokeWidth={1.5} /><h2>选择一个项目，或注册新项目</h2><p>一个目录就是一个项目。在项目里直接说需求，嘀哩会派给合适的会话或提议新建；也可以点开任何一个会话直接对话。</p><button className="button primary small-button" onClick={() => setModal({ type: 'topic', mode: { type: 'create' } })}><Plus size={14} />新建项目</button></div> : <div className="conversation-welcome"><BrandMark size={42} /><h2>选择一个会话，继续工作</h2><p>你的 Agent、上下文和工作目录，都在左侧。</p></div>}
     </section>}
 
     {selected && state && <SessionChrome fullscreen={fullscreenSessionId === selected.id} toggleFullscreen={() => setFullscreenSessionId(value => value ? null : selected.id)}><section ref={drawerRef} inert={!!modal} className={`session-drawer${fullscreenSessionId === selected.id ? ' session-fullscreen' : ''}`} onKeyDown={event => {
@@ -852,7 +852,7 @@ function CreateMenu({ items, disabled }: { items: { label: string; icon: ReactNo
     document.addEventListener('mousedown', outside); document.addEventListener('keydown', escape);
     return () => { document.removeEventListener('mousedown', outside); document.removeEventListener('keydown', escape); };
   }, [open]);
-  return <div className="create-menu" ref={ref}><button className="button primary new-contact" aria-label="新建" title="新建会话、发起群聊或导入" aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => setOpen(!open)}><Plus size={17} /></button>
+  return <div className="create-menu" ref={ref}><button className="button primary new-contact" aria-label="新建" title="新建会话、新建项目或导入" aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => setOpen(!open)}><Plus size={17} /></button>
     {open && <div className="dropdown-menu" role="menu">{items.map(item => <button key={item.label} role="menuitem" onClick={() => { setOpen(false); ref.current?.querySelector<HTMLButtonElement>('button')?.focus(); item.onSelect(); }}>{item.icon}{item.label}</button>)}</div>}</div>;
 }
 

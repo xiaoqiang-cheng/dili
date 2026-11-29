@@ -34,7 +34,7 @@ export const zh = {
   'common.close': '关闭',
   'common.refresh': '刷新',
   'im.title': 'IM 接入：在微信、飞书里找嘀哩',
-  'im.subtitle': '绑定后，你在微信 ClawBot 或飞书机器人里说的话会发给 Dili 话题里的嘀哩；嘀哩的回答和参与者的审批提醒会发回来。',
+  'im.subtitle': '绑定后，你在微信 ClawBot 或飞书机器人里说的话会发给 Dili 项目里的嘀哩；嘀哩的回答和参与者的审批提醒会发回来。',
   'im.loading': '正在读取…',
   'im.loadFailed': '无法读取 IM 状态',
   'im.failed': '操作失败',
