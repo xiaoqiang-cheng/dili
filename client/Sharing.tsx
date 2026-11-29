@@ -44,7 +44,7 @@ export function ShareDialog({ session, group, close, notify }: { session?: Sessi
     catch (cause) { setError(cause instanceof Error ? cause.message : '无法撤销'); }
     finally { setBusy(false); }
   };
-  return <ModalShell title={group ? "分享群聊" : "分享会话"} subtitle={`把「${target.title}」分享给同事。对方打开链接、留下名字即可进入。`} close={close}>
+  return <ModalShell title={group ? "分享项目" : "分享会话"} subtitle={`把「${target.title}」分享给同事。对方打开链接、留下名字即可进入。`} close={close}>
     <form onSubmit={submit}><div className="modal-fields">
       <div className="segmented-control" role="group" aria-label="分享权限">
         {(['read', 'write', 'full'] as const).map(value => <button key={value} type="button" aria-pressed={mode === value} className={mode === value ? 'selected' : ''} onClick={() => setMode(value)}>{t(`share.${value}`)}</button>)}

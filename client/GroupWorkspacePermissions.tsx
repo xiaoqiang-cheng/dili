@@ -54,12 +54,12 @@ export default function GroupWorkspacePermissions({ group, members, backends, cl
             <span className="workspace-member-info"><strong>{member.title}</strong><small title={member.cwd}>{member.cwd}</small>{reason && <small>{reason}</small>}{result && <small className={result.status === 'failed' ? 'form-error' : 'workspace-member-result'} role="status">{result.error || resultLabels[result.status]}</small>}</span>
           </label>;
         })}
-        {!members.length && <p className="form-note">群组暂无成员，请先添加会话。</p>}
+        {!members.length && <p className="form-note">项目暂无会话，请先添加会话。</p>}
       </div>
       <p className="form-note">Codex 空闲时立即生效；Claude 与兼容终端在下次恢复时生效。不会停止正在执行的任务；忙碌而无法应用的成员可稍后重试。</p>
       {!!results.length && <p className="form-note" role="status">授权结果：{results.filter(result => result.status !== 'failed').length} 位已处理，{results.filter(result => result.status === 'failed').length} 位失败。</p>}
       {chosen.length > 100 && <p className="form-error">每次最多选择 100 位成员。</p>}
-      {group.archived && <p className="form-error">请先从垃圾桶恢复群组。</p>}
+      {group.archived && <p className="form-error">请先从垃圾桶恢复项目。</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
     </div><div className="modal-footer workspace-permissions-footer">
       <button className="button secondary" type="button" disabled={busy} onClick={close}>完成</button>

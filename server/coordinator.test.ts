@@ -56,7 +56,7 @@ test('dispatching delivers a coordinator task, and settled replies trigger one s
   const ids: { member?: string; outsider?: string } = {};
   const { store, coordinator, model, delivered } = setup([
     () => ({ content: '', tool_calls: [{ id: 'bad', function: { name: 'dispatch_task', arguments: JSON.stringify({ participant_ids: [ids.outsider], text: 'x' }) } }, { id: 'ok', function: { name: 'dispatch_task', arguments: JSON.stringify({ participant_ids: [ids.member], text: '实现登录页' }) } }] }),
-    body => { const results = body.messages.filter(item => item.role === 'tool').map(item => String(item.content)); assert.match(results[0]!, /只能派给当前话题的参与者/); assert.match(results[1]!, /前端：已发送/); return { content: '已交给前端。' }; },
+    body => { const results = body.messages.filter(item => item.role === 'tool').map(item => String(item.content)); assert.match(results[0]!, /只能派给当前项目的会话/); assert.match(results[1]!, /前端：已发送/); return { content: '已交给前端。' }; },
     body => { assert.match(String(body.messages[1]!.content), /系统通知：你派给 前端 的任务/); return { content: '前端完成了：登录页已上线。' }; },
   ]);
   t.after(() => store.close());
@@ -69,7 +69,7 @@ test('dispatching delivers a coordinator task, and settled replies trigger one s
   const task = store.groupDetail(topic.id).messages.find(item => item.kind === 'task')!;
   assert.deepEqual([task.agent, task.senderName, task.recipientIds, task.awaitSummary], ['coordinator', '嘀哩', [ids.member], true]);
   assert.equal(delivered.length, 1);
-  assert.match(store.delivery(delivered[0]!)!.text, /^【话题】/);
+  assert.match(store.delivery(delivered[0]!)!.text, /^【项目】/);
   // Not settled yet: no summary.
   coordinator.repliesChanged(); await coordinator.idle(topic.id);
   assert.equal(model.calls.length, 2);
@@ -130,7 +130,8 @@ test('IM chats pair with a code, then reach the coordinator in their topic; comm
   const triggered: { topic: string; messageId: string }[] = [];
   const sent: string[] = [];
   let now = Date.parse('2026-11-15T00:00:00Z');
-  const hub = new ImHub({ store, coordinator: { trigger: (topic, trigger) => { if (trigger.type === 'message') triggered.push({ topic, messageId: trigger.messageId }); } },
+  // No model here: route() yields null and the chat keeps its own per-chat project.
+  const hub = new ImHub({ store, coordinator: { trigger: (topic, trigger) => { if (trigger.type === 'message') triggered.push({ topic, messageId: trigger.messageId }); }, route: async () => null },
     binding: kind => bindings.get(kind) ?? { owners: [], chats: {} }, saveBinding: (kind, binding) => bindings.set(kind, binding),
     decideProposal: async () => { throw new Error('提议不存在'); }, onChange() {}, now: () => now });
   const adapter: ImAdapter = { kind: 'feishu', send: async (_chat, text) => { sent.push(text); } };
@@ -149,7 +150,7 @@ test('IM chats pair with a code, then reach the coordinator in their topic; comm
   assert.deepEqual([topic.kind, topic.title], ['topic', '飞书 · 嘀哩']);
   assert.equal(store.message(triggered[0]!.messageId)!.channel, 'feishu');
   await inbound('/新话题 发布计划', 'm3');
-  assert.match(sent.at(-1)!, /已新建并切换到：发布计划/);
+  assert.match(sent.at(-1)!, /已新建并固定到：发布计划/);
   await inbound('/话题', 'm4');
   assert.match(sent.at(-1)!, /\d\. 发布计划（当前）/);
   await inbound('同意 P-ABCD', 'm5');
@@ -176,4 +177,66 @@ test('IM text helpers parse commands and fit transport limits', () => {
   assert.equal(plainText('看 [文档](https://x.y/z) 和 `code`'), '看 文档 https://x.y/z 和 code');
   const parts = chunks('a'.repeat(1000) + '\n\n' + 'b'.repeat(1500), 1800);
   assert.equal(parts.length, 2); assert.ok(parts.every(part => part.length <= 1800));
+});
+
+test('the machine-level 嘀哩 routes an IM message to a project, asks back when unsure, and steps aside without a model', async t => {
+  const { store, coordinator, model } = setup([
+    () => ({ content: '', tool_calls: [{ id: 'r', function: { name: 'route_to_project', arguments: JSON.stringify({ project_id: 'WILL-BE-REPLACED' }) } }] }),
+    () => ({ content: '这条看不出属于哪个项目：是「Dili 工作台」还是「lifeos」？' }),
+  ]);
+  t.after(() => store.close());
+  const dili = store.addGroup('Dili 工作台', '', 'topic'); store.updateGroup(dili.id, { workspace: '/work/dili' });
+  store.addGroup('lifeos', '', 'topic');
+  // The scripted model picks whatever id it is told; feed it the real one.
+  model.calls.length = 0;
+  const first = (await coordinator.route('登录页报 500', 'feishu'));
+  // The first scripted call used a bogus id: the tool answers "invalid" and the model gives up on the 2nd call.
+  assert.equal(first?.projectId, null);
+  assert.match(first!.reply, /看不出属于哪个项目/);
+  assert.match(String(model.calls[0]!.messages[0]!.content), /总入口/);
+  assert.match(String(model.calls[0]!.messages[1]!.content), /Dili 工作台[\s\S]*\/work\/dili/);
+  assert.match(String(model.calls[1]!.messages.at(-1)!.content), /项目 id 无效/);
+  // Without any configured API the hub must fall back, so route() returns null.
+  const none = setup([], null);
+  t.after(() => none.store.close());
+  assert.equal(await none.coordinator.route('x', 'weixin'), null);
+});
+
+test('IM routing: unpinned chats go where 嘀哩 points, pinned chats bypass it, and a routing question posts nothing', async t => {
+  const store = new Store(':memory:');
+  t.after(() => store.close());
+  const a = store.addGroup('A 项目', '', 'topic'), b = store.addGroup('B 项目', '', 'topic');
+  const bindings = new Map<string, ImBinding>();
+  bindings.set('feishu', { owners: ['ou_owner'], chats: {} });
+  const triggered: string[] = [], sent: string[] = [];
+  let answer: { projectId: string | null; reply: string } | null = { projectId: b.id, reply: '交给「B 项目」。' };
+  const hub = new ImHub({ store, coordinator: { trigger: topic => { triggered.push(topic); }, route: async () => answer },
+    binding: kind => bindings.get(kind) ?? { owners: [], chats: {} }, saveBinding: (kind, binding) => bindings.set(kind, binding),
+    decideProposal: async () => { throw new Error('x'); }, onChange() {} });
+  hub.register({ kind: 'feishu', send: async (_chat, text) => { sent.push(text); } });
+  const inbound = (text: string, id: string) => hub.receive({ channel: 'feishu', chatId: 'oc_1', senderId: 'ou_owner', messageId: id, text });
+  await inbound('修一下登录', 'm1');
+  assert.deepEqual(triggered, [b.id]);
+  assert.equal(sent.at(-1), '交给「B 项目」。');
+  assert.equal(store.groupDetail(b.id).messages.at(-1)!.text, '修一下登录');
+  // 嘀哩 asks back: nothing is posted anywhere.
+  answer = { projectId: null, reply: '是 A 还是 B？' };
+  await inbound('再看看', 'm2');
+  assert.deepEqual(triggered, [b.id]); assert.equal(sent.at(-1), '是 A 还是 B？');
+  assert.equal(store.groupDetail(a.id).messages.length + store.groupDetail(b.id).messages.length, 1);
+  // Pinning with /切换 bypasses routing until /自动.
+  await inbound('/切换 A 项目', 'm3');
+  assert.match(sent.at(-1)!, /已固定到：A 项目/);
+  await inbound('直接发给 A', 'm4');
+  assert.deepEqual(triggered, [b.id, a.id]);
+  await inbound('/当前', 'm5');
+  assert.match(sent.at(-1)!, /已固定到：A 项目/);
+  await inbound('/自动', 'm6');
+  answer = { projectId: b.id, reply: 'B。' };
+  await inbound('又一条', 'm7');
+  assert.deepEqual(triggered, [b.id, a.id, b.id]);
+  // No model and no answer: the chat falls back to its last project.
+  answer = null;
+  await inbound('没有模型时', 'm8');
+  assert.deepEqual(triggered, [b.id, a.id, b.id, b.id]);
 });

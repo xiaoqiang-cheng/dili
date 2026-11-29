@@ -65,10 +65,9 @@ if (!process.argv.includes('--print')) {
       active = true; messageId = 'msg_' + randomUUID();
       saved('user', row.message.content, row.uuid);
       const text = row.message.content.filter(block => block.type === 'text').map(block => block.text).join('');
-      // Group tasks get a reply with the conclusion section the group prompt asks for.
-      // Group turns: a join greeting, or an interim note then (in the same turn) a final answer.
-      replyText = text.includes('【群聊入群说明】') ? '大家好，我是验证员，负责验证。' : text.includes('【群聊任务】') ? `登录页通过验证（${text.includes('## 引用的回答') ? '参考了引用' : '独立完成'}）。` : '第一段 **完成**';
-      groupInterim = text.includes('【群聊任务】') && !text.includes('PARTIAL') ? '正在检查…' : '';
+      // Project tasks: an interim note then (in the same turn) a final answer.
+      replyText = text.includes('【群聊入群说明】') ? '大家好，我是验证员，负责验证。' : text.includes('【项目】') ? `登录页通过验证（${text.includes('## 引用的回答') ? '参考了引用' : '独立完成'}）。` : '第一段 **完成**';
+      groupInterim = text.includes('【项目】') && !text.includes('PARTIAL') ? '正在检查…' : '';
       if (text === 'EXIT') process.exit(1);
       // A provider failure mid-turn: an error result with no assistant text.
       if (text.includes('FAIL-TURN')) { active = true; out({ type: 'result', subtype: 'error_during_execution', is_error: true, errors: ['unexpected status 526: origin SSL certificate invalid'] }); active = false; return; }

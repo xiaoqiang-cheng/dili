@@ -1,4 +1,4 @@
-import type { Activity, AppState, BackendInfo, Group, Session, StatePatch } from '../shared/types.ts';
+import type { Activity, AppState, BackendInfo, CoordinatorInfo, Group, Session, StatePatch } from '../shared/types.ts';
 import type { Store, StoreChange } from './store.ts';
 
 /** Cache committed metadata once; broadcasts serialize only changed entities.
@@ -14,11 +14,12 @@ export class StatePublisher {
   private changedActivities = new Map<string, Activity>();
   private removedActivities = new Set<string>();
   private backendsChanged = false;
+  private coordinatorChanged = false;
   /** A hard-deleted session cannot be expressed as an upsert patch, so the
    * next broadcast sends a full snapshot instead. */
   private fullSnapshot = false;
   private unsubscribe: () => void;
-  constructor(store: Store, private options: { instanceId: string; backends: BackendInfo[]; defaultCwd: string; demo: boolean }) {
+  constructor(store: Store, private options: { instanceId: string; backends: BackendInfo[]; defaultCwd: string; demo: boolean; coordinator?: CoordinatorInfo | null }) {
     this.sessionMap = new Map(store.sessions().map(item => [item.id, item]));
     this.groupMap = new Map(store.groups().map(item => [item.id, item]));
     this.activityMap = new Map(store.activities().reverse().map(item => [item.id, item]));
@@ -41,6 +42,11 @@ export class StatePublisher {
   }
   sessions() { return [...this.sessionMap.values()]; }
   setBackends(backends: BackendInfo[]) { this.options = { ...this.options, backends }; this.backendsChanged = true; this.revision++; }
+  /** Unchanged values do not bump the revision: callers may re-check freely. */
+  setCoordinator(coordinator: CoordinatorInfo | null) {
+    if (JSON.stringify(coordinator) === JSON.stringify(this.options.coordinator ?? null)) return;
+    this.options = { ...this.options, coordinator }; this.coordinatorChanged = true; this.revision++;
+  }
   snapshot(): AppState {
     return { ...this.options, revision: this.revision, sessions: this.sessions(), groups: [...this.groupMap.values()], activities: [...this.activityMap.values()].reverse() };
   }
@@ -50,7 +56,7 @@ export class StatePublisher {
     this.fullSnapshot = false;
     const baseRevision = this.publishedRevision;
     const state = this.snapshot();
-    this.changedSessions.clear(); this.changedGroups.clear(); this.changedActivities.clear(); this.removedActivities.clear(); this.backendsChanged = false;
+    this.changedSessions.clear(); this.changedGroups.clear(); this.changedActivities.clear(); this.removedActivities.clear(); this.backendsChanged = false; this.coordinatorChanged = false;
     this.publishedRevision = this.revision;
     return { state, baseRevision };
   }
@@ -61,7 +67,8 @@ export class StatePublisher {
     if (this.changedGroups.size) patch.groups = [...this.changedGroups.values()];
     if (this.changedActivities.size || this.removedActivities.size) patch.activities = { upsert: [...this.changedActivities.values()], remove: [...this.removedActivities] };
     if (this.backendsChanged) patch.backends = this.options.backends;
-    this.changedSessions.clear(); this.changedGroups.clear(); this.changedActivities.clear(); this.removedActivities.clear(); this.backendsChanged = false;
+    if (this.coordinatorChanged) patch.coordinator = this.options.coordinator ?? null;
+    this.changedSessions.clear(); this.changedGroups.clear(); this.changedActivities.clear(); this.removedActivities.clear(); this.backendsChanged = false; this.coordinatorChanged = false;
     this.publishedRevision = this.revision;
     return patch;
   }

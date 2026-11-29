@@ -66,7 +66,7 @@ test('restart preserves renamed contacts and fork identities while clearing phan
 
 test('recipient validation rejects missing, foreign and archived contacts without partial writes', t => {
   const { store, group, member, message } = groupFixture(t);
-  const otherGroup = store.addGroup('其他群组', '另一个目标');
+  const otherGroup = store.addGroup('其他项目', '另一个目标');
   const foreign = store.addSession({ backend: 'dsh', title: '其他成员', cwd: '/tmp', groupId: otherGroup.id });
   const archived = store.addSession({ backend: 'claude', title: '已移入垃圾桶', cwd: '/tmp', groupId: group.id, archived: true });
   const originalGroup = store.group(group.id);
@@ -167,7 +167,7 @@ test('groups expose only their own messages and deliveries', t => {
   assert.deepEqual(detail.messages.map(m => m.id), [local.id]);
   assert.ok(detail.deliveries.every(d => d.messageId === local.id));
   assert.deepEqual(store.groupDetail(other.id).deliveries, []);
-  assert.throws(() => store.addMessage({ ...message, groupId: 'missing-group' }), /群组不存在/);
+  assert.throws(() => store.addMessage({ ...message, groupId: 'missing-group' }), /项目不存在/);
 });
 
 test('group history revisions change for delivery updates, but not unrelated contact activity', t => {
@@ -189,7 +189,7 @@ test('group history revisions change for delivery updates, but not unrelated con
 test('group handoffs preserve a local result source and reject foreign or missing provenance', t => {
   const { store, group, member, reviewer, message } = groupFixture(t);
   const result = store.addMessage({ ...message, kind: 'result', senderId: member.id, senderName: member.title, recipientIds: [] });
-  const other = store.addGroup('无关群组', '无关目标');
+  const other = store.addGroup('无关项目', '无关目标');
   const foreign = store.addMessage({ ...message, groupId: other.id, recipientIds: [] });
   for (const sourceMessageId of ['missing', foreign.id]) {
     assert.throws(() => store.addMessage({ ...message, sourceMessageId }), /转交来源/);
@@ -222,7 +222,7 @@ test('group archive survives reopening and preserves members and messages', t =>
   const database = join(directory, 'state.sqlite');
   let store = new Store(database);
   t.after(() => { store.close(); rmSync(directory, { recursive: true, force: true }); });
-  const group = store.addGroup('保留群聊', '保留历史');
+  const group = store.addGroup('保留项目', '保留历史');
   const member = store.addSession({ backend: 'codex', title: '成员', cwd: '/tmp', groupId: group.id });
   const message = store.addMessage({ groupId: group.id, senderId: null, senderName: '用户', kind: 'note', text: '保留这条消息', recipientIds: [] });
   store.updateGroup(group.id, { archived: true });

@@ -1,9 +1,13 @@
 import { transcriptViews } from './chat-view-cache';
 import { PaneToolOverflow, SessionToolbar, useSessionChrome } from './SessionToolbar';
+import { foldSteps, readToolDisplay, TOOL_DISPLAY_KEY, type ToolDisplay } from './chat-fold';
+import { StepGroup, ToolDisplayButton } from './StepGroup';
+import ToolDiff, { toolDiffText } from './ToolDiff';
+import { readLocalPreference, writeLocalPreference } from './ui';
 import './chat-presentation.css';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDownToLine, Check, ChevronRight, CircleAlert, List, LoaderCircle, MessageSquare, RefreshCw, TerminalSquare } from 'lucide-react';
-import type { ConversationTranscript, Session } from '../shared/types';
+import type { ConversationMessage, ConversationTranscript, Session } from '../shared/types';
 import { nativeQuestionPending as nativeQuestionPendingFromStatus } from './native-question';
 import { api } from './api';
 import Markdown from './Markdown';
@@ -29,6 +33,9 @@ function messageTime(value?: string) {
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
 
+/** Messages carrying a native tool call are steps; text turns stay in the flow. */
+const classifyMessage = (message: ConversationMessage) => message.tool ? message.tool.status === 'running' ? 'step-running' as const : message.tool.status === 'error' ? 'step-failed' as const : 'step-done' as const : 'message' as const;
+
 /** Native history remains authoritative; graphical input reuses the running Agent. */
 export default function ConversationPane({ session, onTerminal, onSelection, allowTerminal = true, allowInput = false }: {
   allowTerminal?: boolean; allowInput?: boolean; session: Session; onTerminal: () => void; onSelection?: (text: string) => void;
@@ -49,6 +56,8 @@ export default function ConversationPane({ session, onTerminal, onSelection, all
   const [renderLimit, setRenderLimit] = useState(MESSAGE_RENDER_LIMIT);
   const [pendingJump, setPendingJump] = useState<string | null>(null);
   const [highlightedInput, setHighlightedInput] = useState<string | null>(null);
+  const [toolDisplay, setToolDisplay] = useState<ToolDisplay>(() => readToolDisplay(readLocalPreference));
+  const chooseToolDisplay = (next: ToolDisplay) => { setToolDisplay(next); writeLocalPreference(TOOL_DISPLAY_KEY, next); };
   const scroller = useRef<HTMLDivElement>(null);
   const followBottom = useRef(true);
   const anchor = useRef<ScrollAnchor | null>(null);
@@ -238,7 +247,7 @@ export default function ConversationPane({ session, onTerminal, onSelection, all
       <span className="conversation-source pane-connection" title={current ? `最近同步：${current.syncedAt.toLocaleTimeString('zh-CN')} · ${transcript?.messages.length ?? 0} 条消息` : '正在读取原生记录'}><i className={!isLoading && !error ? 'online' : ''} /><span className="pane-connection-label">{isLoading || refreshing ? '同步中' : error ? '同步失败' : '已同步'}</span></span>
       <span className="conversation-actions">
         <button ref={outlineButton} className="icon-button" type="button" aria-label="对话目录" title="对话目录" aria-expanded={outlineOpen} aria-controls={outlineOpen ? outlineId : undefined} onClick={() => outlineOpen ? closeOutline() : setOutlineOpen(true)}><List size={15} /></button>
-        <PaneToolOverflow><button className="icon-button" aria-label="刷新记录" title="刷新记录" disabled={isLoading || refreshing} onClick={() => refresh.current(true)}><RefreshCw size={14} className={isLoading || refreshing ? 'spin' : undefined} /><span>刷新记录</span></button>{allowTerminal && !chrome && <button className="icon-button" aria-label="进入原生终端" title="进入原生终端" onClick={onTerminal}><TerminalSquare size={14} /><span>进入原生终端</span></button>}</PaneToolOverflow>
+        <PaneToolOverflow><ToolDisplayButton value={toolDisplay} onChange={chooseToolDisplay} /><button className="icon-button" aria-label="刷新记录" title="刷新记录" disabled={isLoading || refreshing} onClick={() => refresh.current(true)}><RefreshCw size={14} className={isLoading || refreshing ? 'spin' : undefined} /><span>刷新记录</span></button>{allowTerminal && !chrome && <button className="icon-button" aria-label="进入原生终端" title="进入原生终端" onClick={onTerminal}><TerminalSquare size={14} /><span>进入原生终端</span></button>}</PaneToolOverflow>
       </span>
     </SessionToolbar>
     <NoticeToasts scope={'conversation.' + identity} notices={transcript?.notice ? [{ id: 'native:' + transcript.notice, text: transcript.notice }] : transcript?.truncated ? [{ id: 'history-window', text: '最近部分，完整上下文请在原生终端中查看' }] : []} />
@@ -254,14 +263,19 @@ export default function ConversationPane({ session, onTerminal, onSelection, all
         : empty ? <div className="conversation-empty codex-chat-empty"><MessageSquare size={28} /><h3>{error ? '暂时无法显示对话' : '还没有可显示的对话'}</h3>
           <p>{session.forkPending ? '启动 Fork 后，这里将显示新会话的记录。' : !session.nativeSessionId ? '启动原生会话并发送第一条消息后，记录会显示在这里。' : '原生记录保存后会出现在这里；可刷新记录或进入终端继续。'}</p>
           {allowTerminal && <button className="button secondary" onClick={onTerminal}><TerminalSquare size={14} />进入原生终端</button>}</div>
-          : <ol className="chat-messages conversation-messages">{hiddenMessages > 0 && <li className="chat-history-more"><button type="button" className="codex-older button secondary small-button" onClick={() => setRenderLimit(limit => Math.min(allMessages.length, limit + MESSAGE_RENDER_LIMIT))}>显示更早的消息（还有 {hiddenMessages} 条）</button></li>}{renderedMessages.map(message => <li key={message.id} data-message-id={message.id} tabIndex={message.role === 'user' ? -1 : undefined} className={`chat-message chat-${message.role} conversation-message from-${message.role}${message.tool ? ' conversation-tool-message' : ''}${message.id === highlightedInput ? ' conversation-message-highlighted' : ''}`}>
+          : <ol className="chat-messages conversation-messages">{hiddenMessages > 0 && <li className="chat-history-more"><button type="button" className="codex-older button secondary small-button" onClick={() => setRenderLimit(limit => Math.min(allMessages.length, limit + MESSAGE_RENDER_LIMIT))}>显示更早的消息（还有 {hiddenMessages} 条）</button></li>}{foldSteps(renderedMessages, classifyMessage, toolDisplay).map(segment => segment.kind === 'item' ? ((message) => <li key={message.id} data-message-id={message.id} tabIndex={message.role === 'user' ? -1 : undefined} className={`chat-message chat-${message.role} conversation-message from-${message.role}${message.tool ? ' conversation-tool-message' : ''}${message.id === highlightedInput ? ' conversation-message-highlighted' : ''}`}>
             <div className="chat-message-heading conversation-message-meta"><strong>{message.role === 'user' ? '你' : backendName[session.backend]}</strong>{messageTime(message.createdAt) && <time dateTime={message.createdAt}>{messageTime(message.createdAt)}</time>}{!message.tool && <MessageCopy text={message.text} />}</div>
             {message.tool ? <details className={`conversation-tool codex-tool ${message.tool.status === 'error' ? 'failed' : ''}`}>
               <summary><ChevronRight size={13} />{message.tool.status === 'running' ? <LoaderCircle size={13} className="spin" /> : message.tool.status === 'error' ? <CircleAlert size={13} /> : <Check size={13} />}<span>{message.tool.name}</span><small>{message.tool.status === 'running' ? '执行中' : message.tool.status === 'error' ? '失败' : '已完成'}</small></summary>
-              {message.tool.args && <pre>{message.tool.args}</pre>}
-              {message.tool.result && <pre className="conversation-tool-output">{message.tool.result}</pre>}
+              {(() => { const diff = toolDiffText(message.tool!.name, message.tool!.args ?? '', message.tool!.result); return diff ? <ToolDiff sessionId={session.id} diff={diff} /> : <>{message.tool!.args && <pre>{message.tool!.args}</pre>}{message.tool!.result && <pre className="conversation-tool-output">{message.tool!.result}</pre>}</>; })()}
             </details> : <div className="chat-message-body conversation-text">{message.role === 'assistant' ? <Markdown text={message.text} /> : message.text}</div>}
-          </li>)}
+          </li>)(segment.item) : <StepGroup as="li" key={segment.key} segment={segment} render={message => <li key={message.id} data-message-id={message.id} tabIndex={message.role === 'user' ? -1 : undefined} className={`chat-message chat-${message.role} conversation-message from-${message.role}${message.tool ? ' conversation-tool-message' : ''}${message.id === highlightedInput ? ' conversation-message-highlighted' : ''}`}>
+            <div className="chat-message-heading conversation-message-meta"><strong>{message.role === 'user' ? '你' : backendName[session.backend]}</strong>{messageTime(message.createdAt) && <time dateTime={message.createdAt}>{messageTime(message.createdAt)}</time>}{!message.tool && <MessageCopy text={message.text} />}</div>
+            {message.tool ? <details className={`conversation-tool codex-tool ${message.tool.status === 'error' ? 'failed' : ''}`}>
+              <summary><ChevronRight size={13} />{message.tool.status === 'running' ? <LoaderCircle size={13} className="spin" /> : message.tool.status === 'error' ? <CircleAlert size={13} /> : <Check size={13} />}<span>{message.tool.name}</span><small>{message.tool.status === 'running' ? '执行中' : message.tool.status === 'error' ? '失败' : '已完成'}</small></summary>
+              {(() => { const diff = toolDiffText(message.tool!.name, message.tool!.args ?? '', message.tool!.result); return diff ? <ToolDiff sessionId={session.id} diff={diff} /> : <>{message.tool!.args && <pre>{message.tool!.args}</pre>}{message.tool!.result && <pre className="conversation-tool-output">{message.tool!.result}</pre>}</>; })()}
+            </details> : <div className="chat-message-body conversation-text">{message.role === 'assistant' ? <Markdown text={message.text} /> : message.text}</div>}
+          </li>} />)}
           {localPending && !transcript!.messages.some(message => message.role === 'user' && message.text === localPending.text) && <li className="chat-message chat-user conversation-message from-user pending" aria-busy={localActivity?.phase === 'sending' || undefined}>
             <div className="chat-message-heading conversation-message-meta"><strong>你</strong><span>{localActivity?.phase === 'sending' ? '发送中' : '待确认'}</span></div>
             <div className="chat-message-body conversation-text">{localPending.text || '[图片]'}</div>

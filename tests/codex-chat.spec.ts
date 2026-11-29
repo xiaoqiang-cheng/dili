@@ -840,7 +840,8 @@ test('a full image draft keeps the field above small thumbnails and the tool row
   expect(Math.abs(last.y - first.y)).toBeLessThanOrEqual(1);
   // The tool row and any settings row still sit inside the resizable composer.
   const composer = (await page.locator('.resizable-composer').boundingBox())!;
-  const footer = (await page.locator('.codex-composer-footer').boundingBox())!;
+  // The footer itself is `display: contents` (its items join the composer grid); measure its visible hint.
+  const footer = (await page.locator('.codex-composer-footer .composer-hint').boundingBox())!;
   expect(footer.y + footer.height).toBeLessThanOrEqual(composer.y + composer.height + 1);
   const settingsBox = await page.locator('.agent-chat-quick-settings').boundingBox();
   if (settingsBox) expect(settingsBox.y + settingsBox.height).toBeLessThanOrEqual(composer.y + composer.height + 1);

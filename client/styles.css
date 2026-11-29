@@ -233,10 +233,21 @@ select { height: 34px; padding: 0 28px 0 10px; border: 1px solid var(--line-stro
 .backend-avatar.purple { background: linear-gradient(180deg, #b69aff, #7c4dff); color: #fff; }
 .status-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .status-badge>i { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
-.status-badge.running { color: var(--green); } .status-badge.running>i { background: var(--green); box-shadow: 0 0 0 3px #34c75933; }
-.status-badge.waiting { color: var(--accent); } .status-badge.waiting>i { background: var(--accent); }
-.status-badge.error { color: var(--red); } .status-badge.error>i { background: var(--red); }
-.status-badge.unknown>i { background: transparent; border: 1px dashed var(--faint); }
+/* One glyph vocabulary (Orca): spinner = working, amber = needs you, green = done, red = failed, grey = idle, dashed = unknown. */
+.status-badge.glyph-working { color: var(--accent); } .status-badge.glyph-working>i { width: 9px; height: 9px; background: transparent; border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent); border-top-color: var(--accent); animation: glyph-spin .9s linear infinite; }
+.status-badge.glyph-needs-you { color: var(--warning-text, #c77700); } .status-badge.glyph-needs-you>i { background: var(--warning-text, #c77700); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning-text, #c77700) 20%, transparent); }
+.status-badge.glyph-done { color: var(--success-text, #2f9e5b); } .status-badge.glyph-done>i { background: var(--success-text, #2f9e5b); }
+.status-badge.glyph-failed { color: var(--red); } .status-badge.glyph-failed>i { background: var(--red); }
+.status-badge.glyph-unknown>i { background: transparent; border: 1px dashed var(--faint); }
+@keyframes glyph-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .status-badge.glyph-working>i { animation: none; border-top-color: var(--accent); } }
+/* Restart chip on a stopped or failed card. */
+.card-restart { position: absolute; left: 56px; bottom: 7px; display: inline-flex; align-items: center; gap: 8px; max-width: calc(100% - 120px); }
+.card-restart.beside-state { left: auto; right: 72px; }
+.restart-chip { display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--accent); font-size: 10.5px; cursor: pointer; }
+.restart-chip:hover:not(:disabled) { border-color: var(--accent); }
+.restart-chip:disabled { color: var(--faint); cursor: default; }
+.restart-error { overflow: hidden; color: var(--red); font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; }
 .estimated { font-size: 11px; color: var(--faint); }
 .status-point { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex-shrink: 0; }
 .status-point.running { background: var(--green); } .status-point.waiting { background: var(--accent); } .status-point.error { background: var(--red); }
@@ -434,6 +445,22 @@ select { height: 34px; padding: 0 28px 0 10px; border: 1px solid var(--line-stro
 .diff-hunk td { padding: 3px 12px !important; background: var(--diff-hunk-bg); color: var(--muted); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: 11.5px; }
 .diff-hunk tr:first-child td, tbody>.diff-hunk:first-child td { border-top: 0; }
 .diff-hunk em { margin-left: 8px; font-style: normal; color: var(--text); }
+/* Line notes: a + in the gutter on hover, the note under its line, one bar to send them. */
+.diff-row { position: relative; }
+.diff-note-add { position: absolute; left: 2px; top: 1px; display: none; width: 16px; height: 16px; padding: 0; border: 0; border-radius: 4px; background: var(--accent); color: var(--on-accent); font-size: 13px; line-height: 16px; text-align: center; cursor: pointer; }
+.diff-row:hover .diff-note-add, .diff-row:focus-within .diff-note-add { display: block; }
+@media (pointer: coarse) { .diff-note-add { display: block; opacity: .55; } }
+.diff-note-row td { padding: 0 !important; background: var(--subtle); }
+.diff-note { display: grid; gap: 6px; margin: 2px 8px 6px 28px; padding: 8px 10px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 8px; background: var(--bg); font-family: system-ui, sans-serif; font-size: 12.5px; line-height: 1.5; }
+.diff-note p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.diff-note textarea { width: 100%; min-height: 56px; resize: vertical; font: inherit; }
+.diff-note-actions { display: flex; gap: 10px; }
+.diff-note-actions .text-button { font-size: 12px; }
+.review-bar { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--subtle); font-size: 12.5px; }
+.review-bar label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.review-bar select { max-width: 200px; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); font-size: 12.5px; }
+.review-bar .spacer { flex: 1; }
+
 .diff-no-newline { margin-left: 8px; color: var(--muted); font-size: 11px; }
 .terminal-dock-resizer { position: absolute; top: -3px; left: 0; right: 0; height: 6px; cursor: ns-resize; z-index: 3; }
 .terminal-dock-resizer:hover { background: var(--accent); }
@@ -988,3 +1015,17 @@ select { height: 34px; padding: 0 28px 0 10px; border: 1px solid var(--line-stro
 .im-help { margin-top: 8px; font-size: 12.5px; }
 .im-help ol { margin: 6px 0 0 18px; display: grid; gap: 4px; color: var(--muted); }
 .im-commands { line-height: 1.7; }
+
+/* 嘀哩's default API source and model in settings. */
+.coordinator-settings-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 10px; align-items: end; margin: 8px 0 4px; }
+.coordinator-settings-form select, .coordinator-settings-form input { width: 100%; min-width: 0; }
+@media (max-width: 640px) { .coordinator-settings-form { grid-template-columns: 1fr; } }
+
+/* Diffs inside tool cards, annotatable like the workspace diff. */
+.tool-diff { display: grid; gap: 8px; padding: 8px 10px 10px; }
+.tool-diff-file { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.tool-diff-file > header { display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-bottom: 1px solid var(--line); background: var(--subtle); font-size: 12px; }
+.tool-diff-file > header bdi { overflow: hidden; flex: 1; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.tool-diff .diff-view { max-height: 420px; overflow: auto; }
+.diff-resolved-bar { display: flex; gap: 12px; padding: 4px 10px; border-bottom: 1px solid var(--line); background: var(--subtle); font-size: 12px; }
+.diff-note-lost { color: var(--warning-text, #c77700); }

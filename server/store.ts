@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { Session, Group, GroupMessage, Delivery, DeliveryAttempt, Activity, GroupDetail, TopicProposal } from '../shared/types.ts';
-import { briefingVersion, buildGroupTask, buildJoinBriefing, replyPreview } from '../shared/group-prompt.ts';
+import { briefingVersion, buildGroupTask, replyPreview } from '../shared/group-prompt.ts';
 
 /** A member state the group view cannot resolve: the user must act in its chat. */
 const newTag = () => `T-${randomUUID().replace(/-/g, '').slice(0, 6)}`;
@@ -34,6 +34,8 @@ export class Store {
     this.db.exec(`CREATE INDEX IF NOT EXISTS messages_group ON messages(json_extract(data, '$.groupId'));
       CREATE INDEX IF NOT EXISTS messages_revision ON messages(json_extract(data, '$.groupId'), json_extract(data, '$.revision'));
       CREATE INDEX IF NOT EXISTS deliveries_message ON deliveries(json_extract(data, '$.messageId'));`);
+    // Group chats are gone: every group is a project. Older rows are upgraded in place.
+    for (const group of this.groups()) if (group.kind !== 'topic') this.put('groups', { ...group, kind: 'topic' });
     // A restart must not leave phantom live agents in the contact list.
     for (const session of this.sessions()) {
       if (session.running) this.updateSession(session.id, {
@@ -110,21 +112,34 @@ export class Store {
       return session;
     });
   }
-  addGroup(title: string, goal: string, kind?: Group['kind']): Group {
+  /** Every group is a project; the third argument is accepted for old callers. */
+  addGroup(title: string, goal: string, _kind?: Group['kind']): Group {
     const date = now();
-    return this.put('groups', { id: randomUUID(), ...(kind ? { kind } : {}), title, goal, createdAt: date, updatedAt: date });
+    return this.put('groups', { id: randomUUID(), kind: 'topic', title, goal, createdAt: date, updatedAt: date });
   }
-  updateGroup(id: string, patch: Partial<Pick<Group, 'title' | 'goal' | 'prompt' | 'workspace' | 'pinned' | 'archived' | 'unread' | 'lastMessage'>>): Group {
+  updateGroup(id: string, patch: Partial<Pick<Group, 'title' | 'goal' | 'prompt' | 'workspace' | 'bot' | 'pinned' | 'archived' | 'unread' | 'lastMessage'>>): Group {
     const group = this.group(id);
-    if (!group) throw new Error('群组不存在');
+    if (!group) throw new Error('项目不存在');
     // This timestamp also identifies the revision consumed by group viewers.
     // Two mutations within the same millisecond must still invalidate history.
     const updatedAt = new Date(Math.max(Date.now(), Date.parse(group.updatedAt) + 1)).toISOString();
     return this.put('groups', { ...group, ...patch, updatedAt });
   }
+  /** Registering a project adopts the loose sessions working inside its directory.
+   * Sessions already in a group are left alone. Returns how many moved. */
+  attachSessionsUnder(groupId: string, root: string): number {
+    const base = root.replace(/[\\/]+$/, '');
+    let moved = 0;
+    for (const item of this.sessions()) {
+      if (item.groupId || item.archived) continue;
+      const cwd = item.cwd.replace(/[\\/]+$/, '');
+      if (cwd === base || cwd.startsWith(base + '/') || cwd.startsWith(base + '\\')) { this.updateSession(item.id, { groupId }); moved++; }
+    }
+    return moved;
+  }
   groupDetail(id: string, options: { before?: number; since?: string } = {}): GroupDetail {
     const group = this.group(id);
-    if (!group) throw new Error('群组不存在');
+    if (!group) throw new Error('项目不存在');
     if (options.before !== undefined && (!Number.isSafeInteger(options.before) || options.before < 1)) throw new Error('历史游标无效');
     if (options.since !== undefined && !Number.isFinite(Date.parse(options.since))) throw new Error('历史版本无效');
     // Small recent first page; explicit older pages and deltas keep the existing 200-row batch.
@@ -149,14 +164,14 @@ export class Store {
   }
   private insertMessage(input: Omit<GroupMessage, 'id' | 'createdAt'>): GroupMessage {
     {
-      if (!this.group(input.groupId)) throw new Error('群组不存在');
-      if (input.senderId && this.session(input.senderId)?.groupId !== input.groupId) throw new Error('发送者不属于这个群组');
+      if (!this.group(input.groupId)) throw new Error('项目不存在');
+      if (input.senderId && this.session(input.senderId)?.groupId !== input.groupId) throw new Error('发送者不属于这个项目');
       const source = input.sourceMessageId ? this.get<GroupMessage>('messages', input.sourceMessageId) : undefined;
-      if (input.sourceMessageId && source?.groupId !== input.groupId) throw new Error('转交来源必须是这个群组中的消息');
+      if (input.sourceMessageId && source?.groupId !== input.groupId) throw new Error('转交来源必须是这个项目中的消息');
       const recipientIds = [...new Set(input.recipientIds)];
       const references = [...new Set(input.references ?? [])].map(id => {
         const quoted = this.get<GroupMessage>('messages', id);
-        if (quoted?.groupId !== input.groupId || (quoted.kind !== 'reply' && quoted.kind !== 'result') || quoted.failed) throw new Error('只能引用这个群聊中的成员回答');
+        if (quoted?.groupId !== input.groupId || (quoted.kind !== 'reply' && quoted.kind !== 'result') || quoted.failed) throw new Error('只能引用这个项目中的会话回答');
         return quoted;
       });
       for (const id of recipientIds) {
@@ -174,8 +189,8 @@ export class Store {
       });
       const message = this.put('messages', { ...input, recipientIds, ...(references.length ? { references: references.map(item => item.id) } : { references: undefined }), id: randomUUID(), createdAt: now(), revision: Date.parse(group.updatedAt) });
       const quoted = [...(source && (source.kind === 'reply' || source.kind === 'result') && !references.some(item => item.id === source.id) ? [source] : []), ...references];
-      // A topic participant receiving the rules for the first time (a late
-      // joiner) also gets the opening post and the latest answers as background.
+      // A session receiving the rules for the first time (a late joiner) also
+      // gets the project description and the latest answers as background.
       let history: Pick<GroupMessage, 'senderName' | 'text'>[] | undefined;
       const topicHistory = () => history ??= this.topicHistory(group.id, message.id);
       for (const sessionId of recipientIds) {
@@ -187,7 +202,7 @@ export class Store {
         const includeRules = member.groupBriefing !== version;
         this.put<Delivery>('deliveries', {
           id: randomUUID(), messageId: message.id, sessionId, tag,
-          text: buildGroupTask({ group, member: member.title, task: input.text, tag, references: quoted, workspace, includeRules, ...(includeRules && group.kind === 'topic' ? { history: topicHistory() } : {}) }),
+          text: buildGroupTask({ group, member: member.title, task: input.text, tag, references: quoted, workspace, includeRules, ...(includeRules ? { history: topicHistory() } : {}) }),
           status: 'pending', createdAt: now(), sentAt: null,
         });
         if (includeRules) this.updateSession(sessionId, { groupBriefing: version });
@@ -213,7 +228,7 @@ export class Store {
     return this.transaction(() => {
       const member = this.session(sessionId);
       const group = member?.groupId ? this.group(member.groupId) : undefined;
-      if (!member || group?.kind !== 'topic') return false;
+      if (!member || !group) return false;
       const existing = this.db.prepare("SELECT data FROM messages WHERE json_extract(data, '$.groupId') = ? AND json_extract(data, '$.via') = ? AND json_extract(data, '$.nativeMessageId') = ?").get(group.id, sessionId, turn.userId);
       if (existing) {
         const prompt = JSON.parse(String(existing.data)) as GroupMessage;
@@ -235,7 +250,7 @@ export class Store {
    * counts as new to the user) or a proposal. Starts pending while it thinks. */
   addCoordinatorMessage(groupId: string, input: { text: string; pending?: boolean; proposal?: TopicProposal; sourceMessageId?: string | null }): GroupMessage {
     return this.transaction(() => {
-      if (this.group(groupId)?.kind !== 'topic') throw new Error('嘀哩只在话题中发言');
+      if (!this.group(groupId)) throw new Error('项目不存在');
       return this.insertMessage({ groupId, kind: 'reply', agent: 'coordinator', senderId: null, senderName: '嘀哩', recipientIds: [], text: input.text,
         ...(input.pending ? { pending: true } : {}), ...(input.proposal ? { proposal: input.proposal } : {}), ...(input.sourceMessageId ? { sourceMessageId: input.sourceMessageId } : {}) });
     });
@@ -251,30 +266,6 @@ export class Store {
       const pending = patch.pending ?? message.pending, failed = patch.failed ?? message.failed;
       return this.put('messages', { ...rest, ...(patch.text !== undefined ? { text: patch.text } : {}), ...(pending ? { pending: true } : {}), ...(failed ? { failed: true } : {}),
         ...(patch.proposal ? { proposal: patch.proposal } : {}), ...(patch.awaitSummary !== undefined ? { awaitSummary: patch.awaitSummary || undefined } : {}), revision: Date.parse(group.updatedAt) });
-    });
-  }
-  /** Queues the one-time join briefing for a new member: full rules, the roster,
-   * and the five latest answers marked as other members' work. */
-  addJoinBriefing(groupId: string, sessionId: string, greet: boolean): Delivery {
-    return this.transaction(() => {
-      const group = this.group(groupId);
-      const member = this.session(sessionId);
-      if (!group || member?.groupId !== groupId) throw new Error('成员不属于这个群聊');
-      const workspace = { shared: group.workspace, cwd: member.cwd, branch: member.worktree?.branch };
-      const roster = this.sessions().filter(item => item.groupId === groupId && !item.archived && item.id !== sessionId).map(item => ({ name: item.title, backend: item.backend, status: item.status }));
-      const messages = this.db.prepare("SELECT data FROM messages WHERE json_extract(data, '$.groupId') = ? ORDER BY rowid DESC LIMIT 200").all(groupId).map(row => JSON.parse(String(row.data)) as GroupMessage);
-      // Collected answers and manually shared results are both other members' finished work.
-      const recent = messages.filter(item => (item.kind === 'reply' || item.kind === 'result') && !item.failed && !item.briefing).slice(0, 5).reverse()
-        .map(item => ({ senderName: item.senderName, text: item.text, task: messages.find(task => task.id === item.sourceMessageId)?.text ?? '' }));
-      const tag = newTag();
-      const notice = this.insertMessage({ groupId, kind: 'note', senderId: null, senderName: '群聊', recipientIds: [], text: `${member.title} 加入了群聊${greet ? '，正在阅读群说明后打招呼' : ''}` });
-      const delivery = this.put<Delivery>('deliveries', {
-        id: randomUUID(), messageId: notice.id, sessionId, tag, briefing: true,
-        text: buildJoinBriefing({ group, member: member.title, workspace, roster, recent, tag, greet }),
-        status: 'pending', createdAt: now(), sentAt: null,
-      });
-      this.updateSession(sessionId, { groupBriefing: briefingVersion(group, workspace) });
-      return delivery;
     });
   }
   updateDelivery(id: string, status: 'sent' | 'staged' | 'cancelled') {
@@ -360,14 +351,14 @@ export class Store {
   markGroupRead(id: string): Group {
     return this.transaction(() => {
       const group = this.group(id);
-      if (!group) throw new Error('群组不存在');
+      if (!group) throw new Error('项目不存在');
       for (const member of this.sessions()) if (member.groupId === id && member.unread > 0 && !needsAction(member)) this.updateSession(member.id, { unread: 0 });
       return group.unread ? this.updateGroup(id, { unread: 0 }) : group;
     });
   }
   private saveDelivery(delivery: Delivery): Delivery {
     const message = this.get<GroupMessage>('messages', delivery.messageId);
-    if (!message) throw new Error('群组消息不存在');
+    if (!message) throw new Error('项目消息不存在');
     const updated = this.put('deliveries', delivery);
     const group = this.updateGroup(message.groupId, {});
     this.put('messages', { ...message, revision: Date.parse(group.updatedAt) });

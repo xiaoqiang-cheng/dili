@@ -29,13 +29,15 @@ export interface ImAdapter {
  * each chat is in. Credentials live in the adapter's own sealed setting. */
 export interface ImBinding {
   owners: string[];
-  chats: Record<string, { topicId: string; lastReplyContext?: unknown; lastInboundAt?: string }>;
+  /** `pinned`: the user chose this project with /切换; messages go straight to it.
+   * Otherwise `topicId` is only where the last routed message went. */
+  chats: Record<string, { topicId: string; pinned?: boolean; lastReplyContext?: unknown; lastInboundAt?: string }>;
   pairCode?: { code: string; expiresAt: string };
 }
 
 export interface ImHubOptions {
   store: Store;
-  coordinator: Pick<Coordinator, 'trigger'>;
+  coordinator: Pick<Coordinator, 'trigger' | 'route'>;
   binding(kind: ImChannelKind): ImBinding;
   saveBinding(kind: ImChannelKind, binding: ImBinding): void;
   decideProposal(groupId: string, proposalId: string, approve: boolean): Promise<GroupMessage>;
@@ -45,7 +47,7 @@ export interface ImHubOptions {
 
 const LABEL: Record<ImChannelKind, string> = { weixin: '微信', feishu: '飞书' };
 const PAIR_TTL = 10 * 60_000, MAX_TEXT = 1800;
-const HELP = ['嘀哩指令：', '/话题 列出话题', '/切换 序号或标题 切换当前话题', '/新话题 标题 新建话题并切换', '/当前 查看当前话题', '同意 P-xxxx / 拒绝 P-xxxx 处理嘀哩的提议', '其他消息都会发给当前话题里的嘀哩。'].join('\n');
+const HELP = ['嘀哩指令：', '/项目 列出项目', '/切换 序号或标题 固定到某个项目', '/自动 取消固定，由嘀哩按消息内容分配项目', '/新项目 标题 新建项目并固定', '/当前 查看当前项目', '同意 P-xxxx / 拒绝 P-xxxx 处理嘀哩的提议', '其他消息都会发给当前话题里的嘀哩。'].join('\n');
 
 /** IM text is plain: drop Markdown markers that would show up literally. */
 export function plainText(markdown: string): string {
@@ -71,7 +73,7 @@ export function chunks(text: string, max = MAX_TEXT): string[] {
 }
 
 export type ImCommand =
-  | { type: 'help' } | { type: 'list' } | { type: 'current' }
+  | { type: 'help' } | { type: 'list' } | { type: 'current' } | { type: 'auto' }
   | { type: 'switch'; target: string } | { type: 'new'; title: string }
   | { type: 'decide'; proposalId: string; approve: boolean };
 /** Deterministic commands, handled by Dili itself and never by the model. */
@@ -83,10 +85,11 @@ export function parseCommand(text: string): ImCommand | null {
   if (!command) return null;
   const [, name, arg = ''] = command;
   if (['帮助', 'help', '?', '？'].includes(name!)) return { type: 'help' };
-  if (['话题', 'topics', '列表'].includes(name!)) return { type: 'list' };
+  if (['项目', '话题', 'topics', '列表'].includes(name!)) return { type: 'list' };
+  if (['自动', 'auto'].includes(name!)) return { type: 'auto' };
   if (['当前', 'current'].includes(name!)) return { type: 'current' };
   if (['切换', 'switch'].includes(name!) && arg.trim()) return { type: 'switch', target: arg.trim() };
-  if (['新话题', 'new'].includes(name!) && arg.trim()) return { type: 'new', title: arg.trim().slice(0, 120) };
+  if (['新项目', '新话题', 'new'].includes(name!) && arg.trim()) return { type: 'new', title: arg.trim().slice(0, 120) };
   return { type: 'help' };
 }
 
@@ -132,25 +135,39 @@ export class ImHub {
         binding = { ...binding, owners: [...binding.owners, message.senderId], pairCode: undefined };
         this.options.saveBinding(message.channel, binding);
         this.options.onChange();
-        await this.reply(message, `已绑定。之后你在这里说的话会发给 Dili 话题里的嘀哩。\n\n${HELP}`);
+        await this.reply(message, `已绑定。之后你在这里说的话会发给 Dili 项目里的嘀哩。\n\n${HELP}`);
       }
       return;
     }
     const command = parseCommand(text);
     if (command) { await this.reply(message, await this.command(message, command)); return; }
-    const topicId = this.topicFor(message);
+    const topicId = await this.topicFor(message, text);
+    if (!topicId) return;
     const posted = this.options.store.addMessage({ groupId: topicId, kind: 'note', senderId: null, senderName: '你', recipientIds: [], text, channel: message.channel });
     this.options.onChange();
     this.options.coordinator.trigger(topicId, { type: 'message', messageId: posted.id, channel: message.channel });
   }
 
-  /** The chat's current topic; created on first use. */
-  private topicFor(message: ImInbound): string {
+  /** Where this message goes. A pinned chat goes to its project. Otherwise the
+   * machine-level 嘀哩 reads the project index and picks one; when it asks back
+   * instead, nothing is posted. Without a model (or with no projects) the chat
+   * falls back to its last project, created on first use, so IM keeps working. */
+  private async topicFor(message: ImInbound, text: string): Promise<string | null> {
     const binding = this.options.binding(message.channel);
-    const current = binding.chats[message.chatId]?.topicId;
-    const live = current ? this.options.store.group(current) : undefined;
-    const topicId = live?.kind === 'topic' && !live.archived ? live.id : this.options.store.addGroup(`${LABEL[message.channel]} · 嘀哩`, `通过${LABEL[message.channel]}和嘀哩的对话。`, 'topic').id;
-    this.options.saveBinding(message.channel, { ...binding, chats: { ...binding.chats, [message.chatId]: { topicId, lastReplyContext: message.replyContext, lastInboundAt: new Date(this.now()).toISOString() } } });
+    const chat = binding.chats[message.chatId];
+    const live = chat?.topicId ? this.options.store.group(chat.topicId) : undefined;
+    const remember = (topicId: string, pinned = chat?.pinned) => this.options.saveBinding(message.channel, { ...this.options.binding(message.channel), chats: { ...this.options.binding(message.channel).chats, [message.chatId]: { topicId, ...(pinned ? { pinned: true } : {}), lastReplyContext: message.replyContext, lastInboundAt: new Date(this.now()).toISOString() } } });
+    if (chat?.pinned && live && !live.archived) { remember(live.id); return live.id; }
+    const projects = this.topics();
+    if (projects.length) {
+      const routed = await this.options.coordinator.route(text, message.channel);
+      if (routed) {
+        if (routed.projectId) { remember(routed.projectId); await this.reply(message, routed.reply); return routed.projectId; }
+        await this.reply(message, routed.reply); return null;
+      }
+    }
+    const topicId = live && !live.archived ? live.id : this.options.store.addGroup(`${LABEL[message.channel]} · 嘀哩`, `通过${LABEL[message.channel]}和嘀哩的对话。`, 'topic').id;
+    remember(topicId);
     return topicId;
   }
 
@@ -160,32 +177,37 @@ export class ImHub {
     const { store } = this.options;
     const binding = this.options.binding(message.channel);
     const current = binding.chats[message.chatId]?.topicId;
-    const select = (topicId: string) => this.options.saveBinding(message.channel, { ...binding, chats: { ...binding.chats, [message.chatId]: { ...binding.chats[message.chatId], topicId, lastReplyContext: message.replyContext } } });
+    const select = (topicId: string) => this.options.saveBinding(message.channel, { ...binding, chats: { ...binding.chats, [message.chatId]: { ...binding.chats[message.chatId], topicId, pinned: true, lastReplyContext: message.replyContext } } });
     switch (command.type) {
       case 'help': return HELP;
       case 'list': {
         const topics = this.topics().slice(0, 20);
-        return topics.length ? ['话题：', ...topics.map((topic, index) => `${index + 1}. ${topic.title}${topic.id === current ? '（当前）' : ''}`), '回复「/切换 序号」切换。'].join('\n') : '还没有话题，发一条消息就会新建一个。';
+        return topics.length ? ['项目：', ...topics.map((topic, index) => `${index + 1}. ${topic.title}${topic.id === current ? '（当前）' : ''}`), '回复「/切换 序号」切换。'].join('\n') : '还没有话题，发一条消息就会新建一个。';
       }
       case 'current': {
         const topic = current ? store.group(current) : undefined;
-        return topic ? `当前话题：${topic.title}` : '还没有当前话题，发一条消息就会新建一个。';
+        const pinned = !!binding.chats[message.chatId]?.pinned;
+        return topic ? `${pinned ? '已固定到' : '最近交给'}：${topic.title}${pinned ? '' : '（未固定，嘀哩会按消息内容分配；回复「/切换 项目名」可固定）'}` : '还没有当前项目：发一条消息，嘀哩会按内容分配。';
+      }
+      case 'auto': {
+        if (current) this.options.saveBinding(message.channel, { ...binding, chats: { ...binding.chats, [message.chatId]: { ...binding.chats[message.chatId]!, pinned: false } } });
+        return '已取消固定，之后由嘀哩按消息内容分配项目。';
       }
       case 'switch': {
         const topics = this.topics();
         const index = /^\d+$/.test(command.target) ? Number(command.target) - 1 : -1;
         const topic = topics[index] ?? topics.find(item => item.title === command.target) ?? topics.find(item => item.title.includes(command.target));
-        if (!topic) return '没有找到这个话题，回复「/话题」查看列表。';
+        if (!topic) return '没有找到这个项目，回复「/项目」查看列表。';
         select(topic.id);
-        return `已切换到：${topic.title}`;
+        return `已固定到：${topic.title}（回复「/自动」取消固定）`;
       }
       case 'new': {
         const topic = store.addGroup(command.title, '', 'topic');
         select(topic.id); this.options.onChange();
-        return `已新建并切换到：${topic.title}`;
+        return `已新建并固定到：${topic.title}`;
       }
       case 'decide': {
-        if (!current) return '当前没有话题。';
+        if (!current) return '当前没有项目。';
         try {
           const result = await this.options.decideProposal(current, command.proposalId, command.approve);
           return result.proposal?.status === 'approved' ? `已同意：${result.proposal.result ?? ''}` : result.proposal?.status === 'failed' ? `加入失败：${result.proposal.result ?? ''}` : '已拒绝。';

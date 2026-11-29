@@ -40,5 +40,5 @@ export function applyStatePatch(previous: AppState | null, patch: StatePatch): A
   if (patch.baseRevision > previous.revision) return null;
   const activities = patch.activities ? upsert([...previous.activities].reverse(), patch.activities.upsert)
     .filter(item => !patch.activities!.remove.includes(item.id)).reverse().slice(0, 100) : previous.activities;
-  return { ...previous, revision: patch.revision, sessions: upsert(previous.sessions, patch.sessions), groups: upsert(previous.groups, patch.groups), activities, backends: patch.backends ?? previous.backends };
+  return { ...previous, revision: patch.revision, sessions: upsert(previous.sessions, patch.sessions), groups: upsert(previous.groups, patch.groups), ...(patch.coordinator !== undefined ? { coordinator: patch.coordinator } : {}), activities, backends: patch.backends ?? previous.backends };
 }

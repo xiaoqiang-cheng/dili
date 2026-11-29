@@ -5,7 +5,6 @@ import { playChime } from './chime';
 import AppVersion from './AppVersion';
 import { AUTO_MODE_NOTE, type ExecutionMode } from '../shared/execution';
 import { claudePermissionChoices, claudePermissionLabel } from '../shared/permissions';
-import { DEFAULT_GROUP_PROMPT } from '../shared/group-prompt';
 import { t } from '../shared/i18n';
 import PullToRefresh from './PullToRefresh';
 import ImSettings from './ImSettings';
@@ -13,14 +12,7 @@ import ClaudeTerminalSettings from './ClaudeTerminalSettings';
 import { appUrl } from './urls';
 import { machineHome } from './machine-links';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
-import {
-  ArrowDownToLine, ArrowLeft, ArrowRight, ArrowRightLeft, ArchiveRestore, Bell, BellOff, Check, CheckCheck, Trash2,
-  CircleHelp, Clock3, Command, Copy, Ellipsis, ExternalLink, Folder,
-  GitFork, Globe2, LoaderCircle, MessageSquare, Monitor, Pencil, Pin, PinOff, Play, Plus,
-  Radio, Search, Settings2, Share2, SlidersHorizontal, Square, UsersRound, X,
-  Volume2, VolumeX, TerminalSquare, Link2, PanelLeftOpen, PanelLeftClose,
-  FilePenLine, Palette, Maximize2, Minimize2, PanelRightOpen, Activity, Download, Hash,
-} from 'lucide-react';
+import { Activity, ArchiveRestore, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowRightLeft, Bell, BellOff, Check, CheckCheck, CircleHelp, Clock3, Command, Copy, Download, Ellipsis, ExternalLink, FilePenLine, Folder, FolderKanban, GitFork, Globe2, Link2, LoaderCircle, Maximize2, MessageSquare, Minimize2, Monitor, Palette, PanelLeftClose, PanelLeftOpen, PanelRightOpen, Pencil, Pin, PinOff, Play, Plus, Radio, RotateCcw, Search, Settings2, Share2, SlidersHorizontal, Square, TerminalSquare, Trash2, UsersRound, Volume2, VolumeX, X } from 'lucide-react';
 import type { AppState, StatePatch, Backend, DiscoveredSession, Group, GroupReadReceipt, GroupMessage, Session, SessionStatus } from '../shared/types';
 import { applyGroupRead, applyPendingGroupReads, applyStatePatch } from './state';
 import { api, ApiError, getToken } from './api';
@@ -35,10 +27,14 @@ import { useWorkspaceRoute, workspaceHash, type View } from './navigation';
 import ActivityView from './ActivityView';
 import { Splitter } from './WorkspaceExplorer';
 import PreviewWorkspace from './PreviewWorkspace';
+import { ReviewContext, type ReviewHost } from './ReviewContext';
+import { restartable, sessionGlyph } from './session-state';
+import { availability } from './capability';
 import { usePreviewWorkspace } from './usePreviewWorkspace';
 import ShellTerminalDock from './ShellTerminalDock';
 import VoiceSettings from './VoiceSettings';
-import { AgentSetupControls, StartupSettings } from './SetupSettings';
+import { AgentSetupControls, CoordinatorSettingsCard, StartupSettings } from './SetupSettings';
+import { projectCoordinator } from '../shared/coordinator-model';
 import type { AgentSetupInfo } from '../shared/setup';
 import AppearanceDialog from './AppearanceDialog';
 import DebugPanel from './DebugPanel';
@@ -48,14 +44,13 @@ import InterfaceZoom from './InterfaceZoom';
 import BackendLogo from './BackendLogo';
 import { SessionChrome, SessionToolbarHost } from './SessionToolbar';
 import { useContactFilters, useContactSort } from './preferences';
-import { CONTACT_RENDER_STEP, attention, buildContacts, isTopic, pending, visibleContacts, type ContactSort, type ListMode } from './contact-order';
-import { TopicDialog, TopicList, type TopicDialogMode } from './TopicBoard';
+import { CONTACT_RENDER_STEP, attention, buildContacts, pending, visibleContacts, type ContactSort, type ListMode } from './contact-order';
+import { ArchivedProjects, TopicDialog, TopicList, type TopicDialogMode } from './TopicBoard';
 import { forkTitle } from './topics';
 import { relativeTime, shortPath } from './format';
 import { readLocalPreference, writeLocalPreference } from './ui';
 import ModalShell from './Modal';
 import GroupChat from './GroupChat';
-import GroupCard from './GroupCard';
 import { SecuritySettings, ShareDialog } from './Sharing';
 import type { AuthStatus } from '../shared/auth';
 
@@ -72,9 +67,9 @@ export const STATUS: Record<SessionStatus, { label: string; className: string }>
   waiting_input: { label: '等待输入', className: 'waiting' }, waiting_approval: { label: '等待审批', className: 'waiting' },
   error: { label: '异常', className: 'error' }, stopped: { label: '已停止', className: 'idle' }, unknown: { label: '状态未知', className: 'unknown' },
 };
-type Modal = { type: 'create'; groupId?: string; backend?: Backend } | { type: 'import' } | { type: 'rename'; session: Session }
+type Modal = { type: 'create'; groupId?: string; backend?: Backend; placement?: 'group' | 'worktree' | 'directory'; cwd?: string } | { type: 'import' } | { type: 'rename'; session: Session }
   | { type: 'directories'; session: Session } | { type: 'groupDirectories'; group: Group }
-  | { type: 'fork'; session: Session; groupId?: string } | { type: 'handoff'; session: Session } | { type: 'group'; group?: Group } | { type: 'topic'; mode: TopicDialogMode }
+  | { type: 'fork'; session: Session; groupId?: string } | { type: 'handoff'; session: Session } | { type: 'topic'; mode: TopicDialogMode }
   | { type: 'replaceDraft'; draft: string; sourceName: string; proceed: () => void } | { type: 'help' } | { type: 'appearance' } | { type: 'debug' } | { type: 'shareLink'; session?: Session; group?: Group } | { type: 'addMember'; groupId: string } | { type: 'share'; session: Session; text: string } | null;
 
 /** Four independent sessions gather around a shared task; colors follow the theme. */
@@ -85,18 +80,19 @@ export function BackendAvatar({ backend, small = false }: { backend: Backend; sm
   return <span className={`backend-avatar ${BACKEND[backend].color} ${small ? 'small' : ''}`} aria-label={BACKEND[backend].name}><BackendLogo backend={backend} /></span>;
 }
 export function StatusBadge({ session }: { session: Session }) {
-  return <span className={`status-badge ${STATUS[session.status].className}`} title={`${session.statusDetail || STATUS[session.status].label} · ${session.statusSource === 'native' ? '来自后端' : session.statusSource === 'terminal' ? '根据终端输出推测' : session.statusSource === 'manual' ? '手动设置' : '进程状态'}`}><i />{STATUS[session.status].label}{session.statusSource === 'terminal' && <span className="estimated">估测</span>}</span>;
+  return <span className={`status-badge ${STATUS[session.status].className} glyph-${sessionGlyph(session)}`} title={`${session.statusDetail || STATUS[session.status].label} · ${session.statusSource === 'native' ? '来自后端' : session.statusSource === 'terminal' ? '根据终端输出推测' : session.statusSource === 'manual' ? '手动设置' : '进程状态'}`}><i />{STATUS[session.status].label}{session.statusSource === 'terminal' && <span className="estimated">估测</span>}</span>;
 }
 function HelpDialog({ close }: { close: () => void }) {
   return <ModalShell title="使用说明与快捷键" subtitle="在卡片上看状态，进入原生会话继续工作。" close={close}>
     <div className="help-content">
       <h3>常用操作</h3>
-      <dl className="shortcut-list"><div><dt>定位当前页面搜索</dt><dd><kbd>Ctrl / ⌘</kbd> + <kbd>K</kbd></dd></div><div><dt>打开这份说明</dt><dd><kbd>?</kbd></dd></div><div><dt>关闭当前面板</dt><dd><kbd>Esc</kbd></dd></div><div><dt>发布群组消息</dt><dd><kbd>Ctrl / ⌘</kbd> + <kbd>Enter</kbd></dd></div></dl>
-      <p>搜索和帮助快捷键只在非输入区域生效。终端内的快捷键和 Esc 交给原生 Agent；群组输入框内可用发布快捷键。</p>
+      <dl className="shortcut-list"><div><dt>定位当前页面搜索</dt><dd><kbd>Ctrl / ⌘</kbd> + <kbd>K</kbd></dd></div><div><dt>打开这份说明</dt><dd><kbd>?</kbd></dd></div><div><dt>关闭当前面板</dt><dd><kbd>Esc</kbd></dd></div><div><dt>发布项目消息</dt><dd><kbd>Ctrl / ⌘</kbd> + <kbd>Enter</kbd></dd></div></dl>
+      <p>搜索和帮助快捷键只在非输入区域生效。终端内的快捷键和 Esc 交给原生 Agent；项目输入框内可用发布快捷键。</p>
       <h3>如何理解状态</h3>
-      <ul className="status-guide"><li><span className="status-badge running">运行中</span><span>后端正在执行任务。</span></li><li><span className="status-badge waiting">等待输入 / 审批</span><span>需要你进入会话回复或决定。</span></li><li><span className="status-badge idle">空闲 / 已停止</span><span>当前没有执行任务；不代表工作已验收。</span></li><li><span className="status-badge unknown">状态未知</span><span>目前没有足够信息确认状态，进入原生会话查看。</span></li></ul>
+      <p>统一字形：转圈 = 工作中，琥珀点 = 需要你（等待输入 / 审批），绿点 = 已完成回报，红点 = 失败，灰点 = 空闲，虚线圈 = 未知。卡片、项目树、工作树行和会话标题都用这一套。</p>
+      <ul className="status-guide"><li><span className="status-badge running glyph-working">运行中</span><span>后端正在执行任务。</span></li><li><span className="status-badge waiting glyph-needs-you">等待输入 / 审批</span><span>需要你进入会话回复或决定。</span></li><li><span className="status-badge idle glyph-idle">空闲 / 已停止</span><span>当前没有执行任务；不代表工作已验收。</span></li><li><span className="status-badge unknown">状态未知</span><span>目前没有足够信息确认状态，进入原生会话查看。</span></li></ul>
       <p>标有“估测”的状态来自终端输出。卡片上的提醒、来源说明和原生会话可帮助你判断；断线时保留最后收到的状态。</p>
-      <h3>保留你的工作方式</h3><p>置顶会话始终在最前；然后依次是有红点提醒、正在执行任务、无红点等待输入的会话，其余在后。同层默认按上次输入时间，也可改为创建时间或名称；没有输入时间时排在该层有输入记录的会话之后。有新提醒的会话显示红点，打开会话后消失。桌面左侧的会话列表用于切换会话，右侧继续会话；手机进入单会话后可返回列表。每个页面独立保存搜索和筛选，刷新后继续使用；Fork 继承上下文，原会话保留。</p>
+      <h3>保留你的工作方式</h3><p>置顶会话始终在最前；然后是需要你处理的会话（有红点提醒的在前，等待输入、等待审批、异常都算），再是正在执行任务的，其余在后。同层默认按上次输入时间，也可改为创建时间或名称；没有输入时间时排在该层有输入记录的会话之后。有新提醒的会话显示红点，打开会话后消失。桌面左侧的会话列表用于切换会话，右侧继续会话；手机进入单会话后可返回列表。每个页面独立保存搜索和筛选，刷新后继续使用；Fork 继承上下文，原会话保留。</p>
       <h3>统一预览面板</h3><p>文件浏览、文件／Git diff 预览、随手记和网页服务都在右侧预览面板显示。顶部标签可切换或关闭，＋菜单可打开新网页；隐藏面板保留所有标签。文件固定属于打开时的工作目录，切换会话不会改变来源；随手记继续自动保存同一份笔记。</p><h3>网页服务预览</h3><p>顶栏地球图标可打开本机或局域网服务（如 <code>http://10.11.1.111:5173/</code>）。也可输入 <code>:5173</code>。本机访问时浏览器直连；公网访问时由 Dili 主机转发，普通服务需在主机允许列表中，dsh 原生界面自动处理。使用根路径绝对资源的站点可能无法完整嵌入；站点禁止嵌入时可用「新标签打开」。</p>
     </div><div className="modal-footer"><button className="button primary" onClick={close}>知道了</button></div>
   </ModalShell>;
@@ -199,9 +195,8 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
   const focusedSessionIdRef = useRef<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // A topic is a group with its own board; both load through the same history.
-  const groupId = view.startsWith('group:') || view.startsWith('topic:') ? view.slice(6) : null;
+  const groupId = view.startsWith('topic:') ? view.slice(6) : null;
   const topicView = view === 'topics' || view.startsWith('topic:');
-  const [showArchivedTopics, setShowArchivedTopics] = useState(false);
   const selected = state?.sessions.find((session) => session.id === selectedId) ?? null;
   const currentGroup = state?.groups.find((group) => group.id === groupId);
   const { detail, error: groupError, loadOlder, loadingOlder, readSource } = useGroupHistory(groupId, currentGroup?.updatedAt, groupReload, state?.instanceId);
@@ -310,7 +305,7 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
         if (soundRef.current) notificationSound();
         if (!notificationRef.current || typeof Notification === 'undefined' || Notification.permission !== 'granted') continue;
         try {
-          const notification = new Notification(`${isTopic(group) ? '# ' : ''}${group.title} · 新回复`, { body: group.lastMessage ? `${group.lastMessage.senderName}：${group.lastMessage.text}` : isTopic(group) ? '话题有新回复' : '群聊有新消息', tag: `group:${group.id}`, icon: '/favicon.svg?v=shared-centre' });
+          const notification = new Notification(`${group.title} · 新回复`, { body: group.lastMessage ? `${group.lastMessage.senderName}：${group.lastMessage.text}` : '项目有新回复', tag: `topic:${group.id}`, icon: '/favicon.svg?v=shared-centre' });
           notification.onclick = () => { window.focus(); openGroupRef.current(group.id); notification.close(); };
         } catch { setNotifications(false); writeLocalPreference('sessiondeck.notifications', 'off'); }
       }
@@ -343,7 +338,7 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
       const absentSession = selectedId && !next.sessions.some((session) => session.id === selectedId);
       if (absentGroup || absentSession) {
         updateRoute({ view: absentGroup ? (topicView ? 'topics' : 'contacts') : view, selectedId: absentSession ? null : selectedId }, true);
-        notify(absentSession ? '链接中的会话已不存在，已返回会话列表' : absentGroup && topicView ? '链接中的话题已不存在，已返回话题列表' : '链接中的群组已不存在，已返回会话列表');
+        notify(absentSession ? '链接中的会话已不存在，已返回会话列表' : absentGroup && topicView ? '链接中的项目已不存在，已返回项目列表' : '链接中的项目已不存在，已返回会话列表');
       }
       acceptState(next);
     }).catch((cause) => { if (live) setConnectionError(`暂时无法打开此链接：${cause.message}`); });
@@ -459,6 +454,18 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
     window.addEventListener('keydown', keydown); return () => window.removeEventListener('keydown', keydown);
   }, [modal, selectedId]);
   const closeModal = useCallback(() => setModal(null), []);
+  // Restart failures stay on the card that tried, instead of only a passing toast.
+  const [restartErrors, setRestartErrors] = useState<Record<string, string>>({});
+  const restartSession = async (session: Session) => {
+    if (operationRef.current) return;
+    operationRef.current = true; setBusy(`start:${session.id}`); setRestartErrors(current => ({ ...current, [session.id]: '' }));
+    try {
+      const graphical = !state?.demo && !!state?.backends.find(item => item.id === session.backend)?.capabilities.graphicalChat;
+      await api(`/sessions/${session.id}/start`, { mode: graphical && session.interactionMode !== 'terminal' ? 'chat' : 'terminal' });
+      await refresh().catch(() => {});
+    } catch (cause) { setRestartErrors(current => ({ ...current, [session.id]: cause instanceof Error ? cause.message : '操作失败，请重试' })); }
+    finally { operationRef.current = false; setBusy(''); }
+  };
   const run = async (key: string, operation: () => Promise<unknown>, success?: string) => {
     if (operationRef.current) return false;
     operationRef.current = true; setBusy(key); setError('');
@@ -480,7 +487,7 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
     }, `已分叉「${source.title}」加入话题`);
     return ok ? joined : null;
   };
-  openGroupRef.current = (id: string) => navigate(isTopic(stateRef.current?.groups.find(group => group.id === id)) ? `topic:${id}` : `group:${id}`);
+  openGroupRef.current = (id: string) => navigate(`topic:${id}`);
   const openSession = (session: Session, invoker?: HTMLElement, mode?: 'terminal' | 'chat') => {
     const source = invoker ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     if (source && source !== document.body && !source.closest('.session-drawer, .modal-overlay')) {
@@ -500,7 +507,7 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
       stateRef.current = applyGroupRead(stateRef.current, receipt);
       sessionsRef.current = stateRef.current?.sessions ?? null;
       setState(current => applyGroupRead(current, receipt));
-    }).catch(cause => setError(cause instanceof Error ? cause.message : '无法标记群聊已读'));
+    }).catch(cause => setError(cause instanceof Error ? cause.message : '无法标记项目已读'));
   }, [groupId]);
   const openSessionForInput = (session: Session) => {
     const graphical = !state?.demo && !!state?.backends.find(item => item.id === session.backend)?.capabilities.graphicalChat;
@@ -532,7 +539,8 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
   };
 
   const sessions = state?.sessions ?? [];
-  const topics = useMemo(() => (state?.groups ?? []).filter(isTopic), [state?.groups]);
+  const reviewHost: ReviewHost = { sessions, openSession: openSessionForInput, notify };
+  const topics = state?.groups ?? [];
   const topicIds = useMemo(() => new Set(topics.map(topic => topic.id)), [topics]);
   const topicUnread = topics.reduce((count, topic) => count + (topic.archived ? 0 : topic.unread ?? 0), 0);
   const personal = sessions.filter((session) => !session.archived && (!session.groupId || topicIds.has(session.groupId)));
@@ -540,16 +548,17 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
   const needsAttention = sessions.filter((session) => !session.archived && pending(session));
   const running = sessions.filter((session) => !session.archived && session.status === 'running');
   const archived = sessions.filter((session) => session.archived);
+  const archivedTopics = useMemo(() => topics.filter(topic => topic.archived), [topics]);
   // Groups sit in the contact list like IM chats; opening one keeps the list.
   const listMode: ListMode = groupId ? 'contacts' : view === 'attention' || view === 'running' || view === 'archive' ? view : 'contacts';
   const visible = useMemo(() => buildContacts({
-    sessions, groups: state?.groups ?? [], mode: listMode, backend: backendFilter, status: statusFilter, query, sort: contactSort,
-  }), [sessions, state?.groups, listMode, backendFilter, statusFilter, query, contactSort]);
+    sessions, mode: listMode, backend: backendFilter, status: statusFilter, query, sort: contactSort,
+  }), [sessions, listMode, backendFilter, statusFilter, query, contactSort]);
   // A large contact list mounts progressively; changing a filter resets the window.
   const [contactLimit, setContactLimit] = useState(CONTACT_RENDER_STEP);
   useEffect(() => { setContactLimit(CONTACT_RENDER_STEP); }, [listMode, backendFilter, statusFilter, query, contactSort]);
   const shownContacts = visibleContacts(visible, contactLimit);
-  const pageTitle = currentGroup?.title ?? ({ topics: 'Dili 话题', contacts: '会话列表', attention: '需要你处理', running: '正在运行', activity: '最近活动', archive: '垃圾桶', backends: '连接与能力' } as Record<string, string>)[view] ?? '会话列表';
+  const pageTitle = currentGroup?.title ?? ({ topics: '项目', contacts: '会话列表', attention: '需要你处理', running: '正在运行', activity: '最近活动', archive: '垃圾桶', backends: '连接与能力' } as Record<string, string>)[view] ?? '会话列表';
   // Invite links can point to several Dili devices. The remote auth status
   // carries the paired name; an unnamed/manual remote page leaves this blank.
   const title = auth.remote && view === 'contacts' && !currentGroup ? (auth.deviceName ?? '') : pageTitle;
@@ -643,12 +652,12 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
       </div>
       <a className="brand" href="#" aria-label="Dili 嘀哩工作台" title="Dili 嘀哩工作台" onClick={(event) => { event.preventDefault(); navigate('contacts'); }}><span className="brand-mark"><BrandMark /></span><span className="brand-wordmark">Dili</span></a>
       <div className="rail-primary primary-nav">
+        {tab('topics', <FolderKanban size={18} />, '项目', topicUnread, true)}
         {tab('contacts', <MessageSquare size={18} />, '会话列表', personal.length)}
-        {tab('topics', <Hash size={18} />, '话题', topicUnread, true)}
         {tab('attention', <Bell size={18} />, '待处理', needsAttention.length, true)}
         {tab('running', <Radio size={18} />, '运行中', running.length)}
         {tab('activity', <Clock3 size={18} />, '活动')}
-        {tab('archive', <Trash2 size={18} />, '垃圾桶', archived.length + (state?.groups.filter(group => group.archived && !isTopic(group)).length ?? 0))}
+        {tab('archive', <Trash2 size={18} />, '垃圾桶', archived.length + archivedTopics.length)}
       </div>
       <div className="rail-footer">
         <MoreMenu items={[
@@ -667,7 +676,7 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
     <div className="app-column">
     <header className="topbar" inert={!!modal}>
       <div className="topbar-row">
-        <div className="topbar-title"><h1 aria-label={title || pageTitle} title={title || pageTitle}>{title}</h1><span className="connection-indicator" title={connectionLabel}><span className={`connection-dot ${connected ? 'online' : ''}`} /><span className="sr-only">{connectionLabel}</span></span><AppVersion /><MachineSwitcher />{currentGroup && <button className="icon-button" aria-label={isTopic(currentGroup) ? '编辑话题' : '编辑群组'} title={isTopic(currentGroup) ? '编辑话题标题与原帖' : '编辑群组名称与目标'} onClick={() => setModal(isTopic(currentGroup) ? { type: 'topic', mode: { type: 'edit', topic: currentGroup } } : { type: 'group', group: currentGroup })}><Pencil size={14} /></button>}{state?.demo && <span className="demo-badge" title="演示模式 · 示例数据">演示</span>}</div>
+        <div className="topbar-title"><h1 aria-label={title || pageTitle} title={title || pageTitle}>{title}</h1><span className="connection-indicator" title={connectionLabel}><span className={`connection-dot ${connected ? 'online' : ''}`} /><span className="sr-only">{connectionLabel}</span></span><AppVersion /><MachineSwitcher />{currentGroup && <button className="icon-button" aria-label="编辑项目" title="编辑项目名称与目录" onClick={() => setModal({ type: 'topic', mode: { type: 'edit', topic: currentGroup } })}><Pencil size={14} /></button>}{state?.demo && <span className="demo-badge" title="演示模式 · 示例数据">演示</span>}</div>
         <div className="topbar-actions">
           {listView && <><label className="search-field"><Search size={15} /><input id="session-search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder={topicView ? '搜索话题' : '搜索'} aria-label={topicView ? '搜索话题' : '搜索会话'} /><kbd>{/Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl'} K</kbd></label>
             {!topicView && <FilterMenu active={backendFilter !== 'all' || statusFilter !== 'all'} reset={() => { setBackendFilter('all'); setStatusFilter('all'); }}>
@@ -684,8 +693,7 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
           <div className="contact-actions">
             <CreateMenu disabled={!state} items={[
               { label: '新建会话', icon: <MessageSquare size={14} />, onSelect: () => setModal({ type: 'create' }) },
-              { label: '发起群聊', icon: <UsersRound size={14} />, onSelect: () => setModal({ type: 'group' }) },
-              { label: '发布话题', icon: <Hash size={14} />, onSelect: () => setModal({ type: 'topic', mode: { type: 'create' } }) },
+              { label: '新建项目', icon: <FolderKanban size={14} />, onSelect: () => setModal({ type: 'topic', mode: { type: 'create' } }) },
               { label: '导入已有对话', icon: <ArrowDownToLine size={14} />, onSelect: () => setModal({ type: 'import' }) },
             ]} />
           </div>
@@ -703,17 +711,30 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
       {error && !selected && <div role="alert" className="error-banner"><span>{error}</span><button className="icon-button" aria-label="关闭错误提示" onClick={() => setError('')}><X size={15} /></button></div>}
 
       {!state && !connectionError && <div className="loading-state"><LoaderCircle className="spin" size={22} /><p>正在连接你的工作空间…</p></div>}
-      {state && view === 'activity' ? <ActivityView activities={state.activities} sessions={state.sessions} open={openSession} /> : state && view === 'backends' ? <><section className="backend-setting-card zoom-settings-card" aria-label="外观设置"><InterfaceZoom /></section><BackendSettings state={state} local={!auth.remote} onTerminal={id => { setTerminalSessionId(undefined); setSetupShellId(id); preview.openTerminal(); }} refresh={() => void run('refresh', () => api('/backends/refresh', {}), '已重新检测本机后端')} onCreate={(backend) => { setBackendFilter(backend); setModal({ type: 'create', backend }); }} /><div className="backend-settings"><section className="backend-setting-card" aria-label="提醒方式"><div className="backend-setting-title"><Bell size={20} /><div><h2>提醒方式</h2><p>需要你输入、审批或出错时，卡片会亮红点；这里决定是否同时发声和弹系统通知。</p></div></div><div className="notify-toggles"><button className={`button secondary small-button ${soundEnabled ? 'active' : ''}`} aria-label={soundEnabled ? '关闭提示音' : '开启提示音'} aria-pressed={soundEnabled} onClick={() => { const enabled = !soundEnabled; setSoundEnabled(enabled); writeLocalPreference('sessiondeck.sound', enabled ? 'on' : 'off'); if (enabled) notificationSound(); }}>{soundEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}{soundEnabled ? '提示音已开' : '提示音已关'}</button><button className={`button secondary small-button ${notifications ? 'active' : ''}`} aria-label={notifications ? '关闭系统通知' : '开启系统通知'} aria-pressed={notifications} onClick={() => void toggleNotifications()}>{notifications ? <Bell size={14} /> : <BellOff size={14} />}{notifications ? '系统通知已开' : '系统通知已关'}</button></div></section><VoiceSettings local={!auth.remote} demo={state.demo} /><StartupSettings local={!auth.remote} /><ImSettings local={!auth.remote} notify={notify} /><SecuritySettings auth={auth} notify={notify} /></div></> : state && topicView ? <TopicList topics={topics} sessions={sessions} activeId={groupId} query={query} showArchived={showArchivedTopics} setShowArchived={setShowArchivedTopics} open={(id) => navigate(`topic:${id}`)} openSession={openSessionForInput} publish={() => setModal({ type: 'topic', mode: { type: 'create' } })} pin={(topic) => void run(`pin:${topic.id}`, () => api(`/groups/${topic.id}`, { pinned: !topic.pinned }, 'PATCH'))} archive={(topic) => void run(`archive:${topic.id}`, () => api(`/groups/${topic.id}`, { archived: !topic.archived }, 'PATCH'), topic.archived ? '话题已恢复' : '话题已归档，讨论和参与者都已保留')} /> : state && <>
-          {visible.length > 0 ? <><div className="contact-grid">{shownContacts.map((entry) => entry.kind === 'group' ? <GroupCard key={entry.id} group={entry.group} members={entry.members} active={entry.id === groupId} onArchive={() => void run(`archive:${entry.id}`, () => api(`/groups/${entry.id}`, { archived: !entry.group.archived }, 'PATCH'), entry.group.archived ? '群聊已恢复' : '群聊已移入垃圾桶，消息和成员已保留')} onOpen={() => navigate(`group:${entry.id}`)} onPin={() => void run(`pin:${entry.id}`, () => api(`/groups/${entry.id}`, { pinned: !entry.group.pinned }, 'PATCH'))} onEdit={() => setModal({ type: 'group', group: entry.group })} /> : ((session) => <SessionCard key={session.id} session={session} active={session.id === selectedId} onShare={() => setModal({ type: 'shareLink', session })} canFork={state.backends.find((backend) => backend.id === session.backend)?.capabilities.fork && !!session.nativeSessionId && !session.forkPending || false} onOpen={(invoker) => openSession(session, invoker)} onRename={() => setModal({ type: 'rename', session })} onFork={() => setModal({ type: 'fork', session, groupId: session.groupId ?? undefined })} onPin={() => void patch(session, { pinned: !session.pinned })} onArchive={() => void run(`archive:${session.id}`, () => api(`/sessions/${session.id}`, { archived: !session.archived }, 'PATCH'), session.archived ? '已从垃圾桶恢复会话' : '已移入垃圾桶；运行中的任务会停止，可随时恢复')} onPurge={() => purgeSession(session)} onCopyDirectory={() => void copyText(session.cwd, '工作目录')} />)(entry.session))}</div>{shownContacts.length < visible.length && <div className="contact-more"><button className="button secondary" type="button" onClick={() => setContactLimit(value => value + CONTACT_RENDER_STEP)}>显示更多（已显示 {shownContacts.length} / 共 {visible.length}）</button></div>}</> : <EmptyState filtered={filtered} view={view} group={false} backendCount={state.backends.filter((backend) => backend.installed).length} connections={() => navigate('backends')} create={() => setModal({ type: 'create' })} importSessions={() => setModal({ type: 'import' })} clear={clearFilters} />}
+      {state && view === 'activity' ? <ActivityView activities={state.activities} sessions={state.sessions} open={openSession} /> : state && view === 'backends' ? <><section className="backend-setting-card zoom-settings-card" aria-label="外观设置"><InterfaceZoom /></section><CoordinatorSettingsCard coordinator={state.coordinator} /><BackendSettings state={state} local={!auth.remote} onTerminal={id => { setTerminalSessionId(undefined); setSetupShellId(id); preview.openTerminal(); }} refresh={() => void run('refresh', () => api('/backends/refresh', {}), '已重新检测本机后端')} onCreate={(backend) => { setBackendFilter(backend); setModal({ type: 'create', backend }); }} /><div className="backend-settings"><section className="backend-setting-card" aria-label="提醒方式"><div className="backend-setting-title"><Bell size={20} /><div><h2>提醒方式</h2><p>需要你输入、审批或出错时，卡片会亮红点；这里决定是否同时发声和弹系统通知。</p></div></div><div className="notify-toggles"><button className={`button secondary small-button ${soundEnabled ? 'active' : ''}`} aria-label={soundEnabled ? '关闭提示音' : '开启提示音'} aria-pressed={soundEnabled} onClick={() => { const enabled = !soundEnabled; setSoundEnabled(enabled); writeLocalPreference('sessiondeck.sound', enabled ? 'on' : 'off'); if (enabled) notificationSound(); }}>{soundEnabled ? <Volume2 size={14} /> : <VolumeX size={14} />}{soundEnabled ? '提示音已开' : '提示音已关'}</button><button className={`button secondary small-button ${notifications ? 'active' : ''}`} aria-label={notifications ? '关闭系统通知' : '开启系统通知'} aria-pressed={notifications} onClick={() => void toggleNotifications()}>{notifications ? <Bell size={14} /> : <BellOff size={14} />}{notifications ? '系统通知已开' : '系统通知已关'}</button></div></section><VoiceSettings local={!auth.remote} demo={state.demo} /><StartupSettings local={!auth.remote} /><ImSettings local={!auth.remote} notify={notify} /><SecuritySettings auth={auth} notify={notify} /></div></> : state && topicView ? <TopicList topics={topics} sessions={sessions} coordinator={state.coordinator} activeId={groupId} query={query} open={(id) => navigate(`topic:${id}`)} openSession={openSessionForInput} publish={() => setModal({ type: 'topic', mode: { type: 'create' } })} pin={(topic) => void run(`pin:${topic.id}`, () => api(`/groups/${topic.id}`, { pinned: !topic.pinned }, 'PATCH'))} archive={(topic) => void run(`archive:${topic.id}`, () => api(`/groups/${topic.id}`, { archived: !topic.archived }, 'PATCH'), topic.archived ? '项目已恢复' : '项目已归档，讨论和会话都已保留')} edit={(topic) => setModal({ type: 'topic', mode: { type: 'edit', topic } })} assign={(session, id) => void run(`assign:${session.id}`, () => api(`/sessions/${session.id}`, { groupId: id }, 'PATCH'), t('topic.assigned', { name: topics.find(item => item.id === id)?.title ?? '' }))} actions={{
+            createSession: (topic) => setModal({ type: 'create', groupId: topic.id }),
+            renameSession: (session) => setModal({ type: 'rename', session }),
+            forkSession: (session) => setModal({ type: 'fork', session, groupId: session.groupId ?? undefined }),
+            canFork: (session) => availability('fork', state.backends.find((backend) => backend.id === session.backend), session).ok,
+            forkReason: (session) => availability('fork', state.backends.find((backend) => backend.id === session.backend), session).reason ?? '',
+            unassign: (session) => void run(`assign:${session.id}`, () => api(`/sessions/${session.id}`, { groupId: null }, 'PATCH'), t('topic.unassigned')),
+            archiveSession: (session) => void run(`archive:${session.id}`, () => api(`/sessions/${session.id}`, { archived: true }, 'PATCH'), '已移入垃圾桶；运行中的任务会停止，可随时恢复'),
+            createWorktree: (topic) => setModal({ type: 'create', groupId: topic.id, placement: 'worktree' }),
+            joinWorktree: (topic, inside) => setModal({ type: 'create', groupId: topic.id, placement: 'directory', cwd: inside.cwd }),
+            openWorktree: (inside) => { preview.openExplorer(inside); },
+            mergeWorktree: (inside) => void run(`merge:${inside.id}`, () => api(`/sessions/${inside.id}/worktree/merge`, {}), t('topic.worktreeMergeDone', { name: inside.worktree?.branch ?? '' })),
+            removeWorktree: (inside, count) => { if (window.confirm(t('topic.worktreeRemoveConfirm', { name: inside.worktree?.branch ?? '', count }))) void run(`remove:${inside.id}`, () => api(`/sessions/${inside.id}/worktree/remove`, {}), t('topic.worktreeRemoved', { name: inside.worktree?.branch ?? '' })); },
+          }} /> : state && <>
+          {view === 'archive' && !groupId && <ArchivedProjects topics={archivedTopics} sessions={sessions} coordinator={state.coordinator} open={(id) => navigate(`topic:${id}`)} restore={(topic) => void run(`archive:${topic.id}`, () => api(`/groups/${topic.id}`, { archived: false }, 'PATCH'), '项目已恢复')} />}{visible.length > 0 ? <><div className="contact-grid">{shownContacts.map((entry) => ((session) => <SessionCard key={session.id} session={session} active={session.id === selectedId} onShare={() => setModal({ type: 'shareLink', session })} canFork={availability('fork', state.backends.find((backend) => backend.id === session.backend), session).ok} forkReason={availability('fork', state.backends.find((backend) => backend.id === session.backend), session).reason} onOpen={(invoker) => openSession(session, invoker)} onRename={() => setModal({ type: 'rename', session })} onFork={() => setModal({ type: 'fork', session, groupId: session.groupId ?? undefined })} onPin={() => void patch(session, { pinned: !session.pinned })} onArchive={() => void run(`archive:${session.id}`, () => api(`/sessions/${session.id}`, { archived: !session.archived }, 'PATCH'), session.archived ? '已从垃圾桶恢复会话' : '已移入垃圾桶；运行中的任务会停止，可随时恢复')} onPurge={() => purgeSession(session)} onCopyDirectory={() => void copyText(session.cwd, '工作目录')} restart={restartable(session) && !!state.backends.find((backend) => backend.id === session.backend)?.installed ? { busy: busy === `start:${session.id}`, error: restartErrors[session.id] ?? '', start: () => void restartSession(session) } : undefined} />)(entry.session))}</div>{shownContacts.length < visible.length && <div className="contact-more"><button className="button secondary" type="button" onClick={() => setContactLimit(value => value + CONTACT_RENDER_STEP)}>显示更多（已显示 {shownContacts.length} / 共 {visible.length}）</button></div>}</> : view === 'archive' && !groupId && archivedTopics.length > 0 ? null : <EmptyState filtered={filtered} view={view} group={false} backendCount={state.backends.filter((backend) => backend.installed).length} connections={() => navigate('backends')} create={() => setModal({ type: 'create' })} importSessions={() => setModal({ type: 'import' })} clear={clearFilters} />}
 
         </>}
     </main>
     {listView && <Splitter label="调整会话列表宽度" value={effectiveContactWidth} min={220} max={contactMaxWidth} onChange={setContactWidth} onCommit={value => writeLocalPreference('sessiondeck.layout.contacts-px', String(value))} />}
-    {listView && <section hidden={!!selected} className={`conversation-placeholder ${currentGroup ? 'group-conversation' : ''}`} aria-label={currentGroup ? '群组动态' : '会话面板'} inert={!!modal}>
+    {listView && <section hidden={!!selected} className={`conversation-placeholder ${currentGroup ? 'group-conversation' : ''}`} aria-label={currentGroup ? '项目动态' : '会话面板'} inert={!!modal}>
       {currentGroup ? <>
-          {currentGroup && groupError && <div className="error-banner" role="alert"><span>群组动态加载失败：{groupError}</span><button className="text-button" onClick={() => setGroupReload((value) => value + 1)}>重试群组动态</button></div>}
-          {currentGroup && !groupError && (!detail || detail.group.id !== currentGroup.id) && <div className="loading-state" role="status"><LoaderCircle size={20} className="spin" /><p>正在读取群组动态…</p></div>}
-          {currentGroup && detail && detail.group.id === currentGroup.id && <GroupChat variant={isTopic(currentGroup) ? 'topic' : 'group'} candidates={isTopic(currentGroup) ? sessions.filter(session => !session.archived && session.groupId !== currentGroup.id) : undefined} invite={isTopic(currentGroup) ? (source) => inviteToTopic(currentGroup, source) : undefined} active={!selected && !modal} onShare={isTopic(currentGroup) ? undefined : () => setModal({ type: 'shareLink', group: currentGroup })} key={currentGroup.id} group={currentGroup} detail={detail} loadOlder={loadOlder} loadingOlder={loadingOlder} readSource={readSource} resolveDelivery={(delivery, resolution) => void run(`resolve:${delivery.id}`, () => api(`/deliveries/${delivery.id}/resolve`, { attemptId: delivery.attempts?.at(-1)?.id, resolution }), '已记录核对结果')} members={sessions.filter((session) => session.groupId === groupId)} demo={state.demo} busy={busy}
+          {currentGroup && groupError && <div className="error-banner" role="alert"><span>项目动态加载失败：{groupError}</span><button className="text-button" onClick={() => setGroupReload((value) => value + 1)}>重试项目动态</button></div>}
+          {currentGroup && !groupError && (!detail || detail.group.id !== currentGroup.id) && <div className="loading-state" role="status"><LoaderCircle size={20} className="spin" /><p>正在读取项目动态…</p></div>}
+          {currentGroup && detail && detail.group.id === currentGroup.id && <GroupChat coordinator={projectCoordinator(currentGroup.bot, state.coordinator ?? null)} candidates={sessions.filter(session => !session.archived && session.groupId !== currentGroup.id)} invite={(source) => inviteToTopic(currentGroup, source)} active={!selected && !modal} onShare={() => setModal({ type: 'shareLink', group: currentGroup })} key={currentGroup.id} group={currentGroup} detail={detail} loadOlder={loadOlder} loadingOlder={loadingOlder} readSource={readSource} resolveDelivery={(delivery, resolution) => void run(`resolve:${delivery.id}`, () => api(`/deliveries/${delivery.id}/resolve`, { attemptId: delivery.attempts?.at(-1)?.id, resolution }), '已记录核对结果')} members={sessions.filter((session) => session.groupId === groupId)} demo={state.demo} busy={busy}
             chatCapable={(member) => !state.demo && ['codex', 'claude', 'pi'].includes(member.backend) && !!state.backends.find((backend) => backend.id === member.backend)?.capabilities.graphicalChat}
             confirmReplace={(message, draft, proceed) => setModal({ type: 'replaceDraft', draft, sourceName: message.senderName || '我', proceed })}
             post={async (body) => {
@@ -725,12 +746,12 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
             deliver={(id, sessionId) => void run(`deliver:${id}`, async () => { await api(`/deliveries/${id}/send`, {}); const member = sessions.find((session) => session.id === sessionId); if (member) openSessionForInput(member); }, '已处理投递，请在成员私聊中查看')}
             cancel={(id) => void run(`cancel:${id}`, () => api(`/deliveries/${id}/cancel`, {}), '已取消投递')}
             open={(id, interactive) => { const session = sessions.find((item) => item.id === id); if (session) (interactive ? openSessionForInput : openSession)(session); }}
-            addMember={() => setModal(isTopic(currentGroup) ? { type: 'topic', mode: { type: 'add', topic: currentGroup } } : { type: 'addMember', groupId: currentGroup.id })}
-            editGroup={() => setModal(isTopic(currentGroup) ? { type: 'topic', mode: { type: 'edit', topic: currentGroup } } : { type: 'group', group: currentGroup })}
+            addMember={() => setModal({ type: 'topic', mode: { type: 'add', topic: currentGroup } })}
+            editGroup={() => setModal({ type: 'topic', mode: { type: 'edit', topic: currentGroup } })}
             editWorkspacePermissions={() => setModal({ type: 'groupDirectories', group: currentGroup })}
-            removeMember={(member) => { const where = isTopic(currentGroup) ? '话题' : '群聊'; if (window.confirm(`将「${member.title}」移出${where}？会话和私聊记录会保留。`)) void run(`leave:${member.id}`, () => api(`/sessions/${member.id}`, { groupId: null }, 'PATCH'), `已移出${where}`); }}
-            markRead={markGroupRead} back={() => navigate(isTopic(currentGroup) ? 'topics' : 'contacts')} openWorkspace={(member) => preview.openExplorer(member)} notify={notify} />}
-      </> : topicView ? <div className="conversation-welcome"><Hash size={40} strokeWidth={1.5} /><h2>选择一个话题，或发布新话题</h2><p>每个话题是一条独立的讨论线。参与讨论的 Agent 都在你的会话列表里，在话题里回复和在它的会话里对话是一回事。</p><button className="button primary small-button" onClick={() => setModal({ type: 'topic', mode: { type: 'create' } })}><Plus size={14} />发布话题</button></div> : <div className="conversation-welcome"><BrandMark size={42} /><h2>选择一个会话，继续工作</h2><p>你的 Agent、上下文和工作目录，都在左侧。</p></div>}
+            removeMember={(member) => { const where = '项目'; if (window.confirm(`将「${member.title}」移出${where}？会话和私聊记录会保留。`)) void run(`leave:${member.id}`, () => api(`/sessions/${member.id}`, { groupId: null }, 'PATCH'), `已移出${where}`); }}
+            markRead={markGroupRead} back={() => navigate('topics')} openWorkspace={(member) => preview.openExplorer(member)} notify={notify} />}
+      </> : topicView ? <div className="conversation-welcome"><FolderKanban size={40} strokeWidth={1.5} /><h2>选择一个项目，或注册新项目</h2><p>一个目录就是一个项目。在项目里直接说需求，嘀哩会派给合适的会话或提议新建；也可以点开任何一个会话直接对话。</p><button className="button primary small-button" onClick={() => setModal({ type: 'topic', mode: { type: 'create' } })}><Plus size={14} />新建项目</button></div> : <div className="conversation-welcome"><BrandMark size={42} /><h2>选择一个会话，继续工作</h2><p>你的 Agent、上下文和工作目录，都在左侧。</p></div>}
     </section>}
 
     {selected && state && <SessionChrome fullscreen={fullscreenSessionId === selected.id} toggleFullscreen={() => setFullscreenSessionId(value => value ? null : selected.id)}><section ref={drawerRef} inert={!!modal} className={`session-drawer${fullscreenSessionId === selected.id ? ' session-fullscreen' : ''}`} onKeyDown={event => {
@@ -742,14 +763,14 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
         <button className="icon-button session-back" aria-label="返回会话列表" title="返回会话列表" onClick={() => setSelectedId(null)}><ArrowLeft size={18} /></button>
         <div className="drawer-heading-text">
           <div className="drawer-title"><h2 title={selected.title}>{selected.title}</h2><button className="icon-button rename-button" title="改名" aria-label="改名" onClick={() => setModal({ type: 'rename', session: selected })}><Pencil size={12} /></button><StatusBadge session={selected} /></div>
-          <nav className="session-meta" aria-label="会话关系">{selected.statusDetail && <span className={`session-status-detail ${attention(selected) ? 'needs-attention' : ''}`} title={`${selected.statusDetail} · ${selected.statusSource === 'native' ? '后端状态' : selected.statusSource === 'terminal' ? '终端估测' : selected.statusSource === 'manual' ? '手动标记' : '进程状态'}`}>{selected.statusDetail}</span>}{selected.archived && <button className="session-meta-link" onClick={() => void patch(selected, { archived: false })}><ArchiveRestore size={12} />已移入垃圾桶 · 恢复会话</button>}<span>{BACKEND[selected.backend].short}</span><button className="session-cwd" aria-label="复制工作目录" title={`${selected.cwd}\n点击复制`} onClick={() => void copyText(selected.cwd, '工作目录')}><Folder size={12} /><span><bdi>{selected.cwd}</bdi></span></button>{selectedGroup && <button className="session-meta-link" onClick={() => navigate(`group:${selectedGroup.id}`)}><UsersRound size={12} />{selectedGroup.title}</button>}{selectedParent && <button className="session-meta-link" onClick={() => openSession(selectedParent)}><GitFork size={12} />来源：{selectedParent.title}</button>}</nav>
+          <nav className="session-meta" aria-label="会话关系">{selected.statusDetail && <span className={`session-status-detail ${attention(selected) ? 'needs-attention' : ''}`} title={`${selected.statusDetail} · ${selected.statusSource === 'native' ? '后端状态' : selected.statusSource === 'terminal' ? '终端估测' : selected.statusSource === 'manual' ? '手动标记' : '进程状态'}`}>{selected.statusDetail}</span>}{selected.archived && <button className="session-meta-link" onClick={() => void patch(selected, { archived: false })}><ArchiveRestore size={12} />已移入垃圾桶 · 恢复会话</button>}<span>{BACKEND[selected.backend].short}</span><button className="session-cwd" aria-label="复制工作目录" title={`${selected.cwd}\n点击复制`} onClick={() => void copyText(selected.cwd, '工作目录')}><Folder size={12} /><span><bdi>{selected.cwd}</bdi></span></button>{selectedGroup && <button className="session-meta-link" onClick={() => navigate(`topic:${selectedGroup.id}`)}><UsersRound size={12} />{selectedGroup.title}</button>}{selectedParent && <button className="session-meta-link" onClick={() => openSession(selectedParent)}><GitFork size={12} />来源：{selectedParent.title}</button>}</nav>
         </div>
-        <div className="private-view-switch" role="group" aria-label="会话显示方式" title={selected.backend === 'claude' && agentChatAvailable ? '图形模式与原生终端通过已保存会话交接，仅空闲时可切换' : '同一个会话，切换视图不重启'}><button aria-label={agentChatAvailable ? '图形对话' : '对话记录'} title={agentChatAvailable ? '图形对话' : '对话记录'} aria-pressed={privateView !== 'terminal'} onClick={() => switchPrivateView(agentChatAvailable ? 'chat' : 'conversation')}><MessageSquare size={14} /><span>{agentChatAvailable ? '图形对话' : '对话记录'}</span></button><button aria-label={dshNativeWeb || dshWebOnly ? '原生界面' : '原生终端'} title={dshNativeWeb || dshWebOnly ? '原生界面' : '原生终端'} aria-pressed={privateView === 'terminal'} disabled={!!busy} onClick={() => switchPrivateView('terminal')}><TerminalSquare size={14} /><span>{dshNativeWeb || dshWebOnly ? '原生界面' : '原生终端'}</span></button></div>
+        <div className="private-view-switch" role="group" aria-label="会话显示方式" title={selected.backend === 'claude' && agentChatAvailable ? '图形模式与原生终端通过已保存会话交接，仅空闲时可切换' : !agentChatAvailable ? `图形对话不可用：${availability('graphicalChat', selectedBackend, selected, !!state?.demo).reason ?? ''}` : '同一个会话，切换视图不重启'}><button aria-label={agentChatAvailable ? '图形对话' : '对话记录'} title={agentChatAvailable ? '图形对话' : '对话记录'} aria-pressed={privateView !== 'terminal'} onClick={() => switchPrivateView(agentChatAvailable ? 'chat' : 'conversation')}><MessageSquare size={14} /><span>{agentChatAvailable ? '图形对话' : '对话记录'}</span></button><button aria-label={dshNativeWeb || dshWebOnly ? '原生界面' : '原生终端'} title={dshNativeWeb || dshWebOnly ? '原生界面' : '原生终端'} aria-pressed={privateView === 'terminal'} disabled={!!busy} onClick={() => switchPrivateView('terminal')}><TerminalSquare size={14} /><span>{dshNativeWeb || dshWebOnly ? '原生界面' : '原生终端'}</span></button></div>
         <SessionToolbarHost />
         <div className="drawer-actions">
           <button className="icon-button" aria-label={fullscreenSessionId === selected.id ? '退出会话全屏' : '全屏会话'} title={fullscreenSessionId === selected.id ? '退出全屏（Esc）' : '全屏会话（Ctrl / ⌘ + Shift + Enter）'} aria-pressed={fullscreenSessionId === selected.id} onClick={() => setFullscreenSessionId(value => value ? null : selected.id)}>{fullscreenSessionId === selected.id ? <Minimize2 size={15} /> : <Maximize2 size={15} />}</button>
           {selected.running ? <button className="button secondary small-button session-lifecycle" aria-label={stopLabel} title={stopLabel} disabled={!!busy} onClick={() => void run(`stop:${selected.id}`, () => api(`/sessions/${selected.id}/stop`, {}), dshNativeWeb || dshWebOnly ? '已停止当前任务，原生会话历史仍保留' : '已停止进程，原生会话历史仍保留')}><Square size={12} /><span>{stopLabel}</span></button> : <button className="button primary small-button session-lifecycle" aria-label={startLabel} title={startLabel} disabled={!!busy || selected.archived || !selectedBackend?.installed} onClick={() => void startSelected()}>{busy === `start:${selected.id}` ? <LoaderCircle size={13} className="spin" /> : <Play size={13} />}<span>{startLabel}</span></button>}
-          {selected.groupId && <button className="icon-button session-extra-action" aria-label="分享结果到群组" title="分享结果到群组" onClick={() => setModal({ type: 'share', session: selected, text: selection })}><Share2 size={15} /></button>}
+          {selected.groupId && <button className="icon-button session-extra-action" aria-label="分享结果到项目" title="分享结果到项目" onClick={() => setModal({ type: 'share', session: selected, text: selection })}><Share2 size={15} /></button>}
           {nativeHref && <a className="icon-button session-extra-action" aria-label="原生窗口" title="在新窗口打开原生界面" target="_blank" rel="noreferrer" href={nativeHref}><ExternalLink size={15} /></a>}
           <details key={selected.id} className="session-info"><summary title="更多"><Ellipsis size={16} /><span className="sr-only">会话信息</span></summary><div className="session-info-content">
             <button className="text-button compact-session-action" onClick={preview.openNote}><FilePenLine size={13} />随手记</button>
@@ -759,13 +780,14 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
             <button className="text-button compact-lifecycle" disabled={!!busy || !selected.running && (selected.archived || !selectedBackend?.installed)} onClick={() => selected.running ? void run(`stop:${selected.id}`, () => api(`/sessions/${selected.id}/stop`, {}), '已停止进程，原生会话历史仍保留') : void startSelected()}>{selected.running ? <Square size={13} /> : <Play size={13} />}{selected.running ? stopLabel : startLabel}</button>
             <div><span>后端</span><strong>{BACKEND[selected.backend].name}</strong></div>
             <div><span>状态</span><StatusBadge session={selected} /></div>
+            <div><span>Dili 工具</span><small className="muted">{availability('mcp', selectedBackend).ok ? t('capability.mcpOn') : availability('mcp', selectedBackend).reason}</small></div>
             {selected.statusDetail && <p>{selected.statusDetail}</p>}
             <SessionUsageLine session={selected} />
             <div><span>工作目录</span><code title={selected.cwd}>{selected.cwd}</code><button className="icon-button" aria-label="复制会话目录" title="复制工作目录" onClick={() => void copyText(selected.cwd, '工作目录')}><Copy size={13} /></button></div>
             {selected.archived && <><button className="text-button" onClick={() => void patch(selected, { archived: false })}><ArchiveRestore size={13} />已移入垃圾桶 · 恢复会话</button><button className="text-button" onClick={() => purgeSession(selected)}><Trash2 size={13} />清理会话记录</button></>}
-            {selectedGroup && <button className="text-button" onClick={() => navigate(isTopic(selectedGroup) ? `topic:${selectedGroup.id}` : `group:${selectedGroup.id}`)}>{isTopic(selectedGroup) ? <Hash size={13} /> : <UsersRound size={13} />}{selectedGroup.title}</button>}
+            {selectedGroup && <button className="text-button" onClick={() => navigate(`topic:${selectedGroup.id}`)}><FolderKanban size={13} />{selectedGroup.title}</button>}
             {selectedParent && <button className="text-button" onClick={() => openSession(selectedParent)}><GitFork size={13} />来源：{selectedParent.title}</button>}
-            {selected.groupId && <button className="text-button compact-extra-action" onClick={() => setModal({ type: 'share', session: selected, text: selection })}><Share2 size={13} />分享结果到群组</button>}
+            {selected.groupId && <button className="text-button compact-extra-action" onClick={() => setModal({ type: 'share', session: selected, text: selection })}><Share2 size={13} />分享结果到项目</button>}
             {nativeHref && <a className="text-button compact-extra-action" aria-label="原生窗口" target="_blank" rel="noreferrer" href={nativeHref}><ExternalLink size={13} />打开原生窗口</a>}
             <button className="text-button" disabled={!selectedBackend?.capabilities.fork || !selected.nativeSessionId || selected.forkPending} title={!selected.nativeSessionId || selected.forkPending ? '请先启动来源会话并完成初始化，再进行 Fork' : '分叉当前上下文'} onClick={() => setModal({ type: 'fork', session: selected, groupId: selected.groupId ?? undefined })}><GitFork size={13} />Fork 会话</button>
             <button className="text-button" onClick={() => setModal({ type: 'handoff', session: selected })}><ArrowRightLeft size={13} />转到其他平台</button>
@@ -788,26 +810,29 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
     </section></SessionChrome>}
     </div>
     </div>
-    <PreviewWorkspace controller={preview} sessions={sessions} currentSession={explorerSession} inert={!!modal} remote={auth.remote} openTerminal={() => openTerminalPanel(selected?.id)}
-      terminal={state && <ShellTerminalDock embedded open={terminalPanelOpen} sessionId={terminalSessionId} requestedShellId={setupShellId} onClose={() => preview.close('terminal')} inert={!!modal} />} />
+    <ReviewContext.Provider value={reviewHost}><PreviewWorkspace controller={preview} sessions={sessions} currentSession={explorerSession} inert={!!modal} remote={auth.remote} openTerminal={() => openTerminalPanel(selected?.id)}
+      terminal={state && <ShellTerminalDock embedded open={terminalPanelOpen} sessionId={terminalSessionId} requestedShellId={setupShellId} onClose={() => preview.close('terminal')} inert={!!modal} />} /></ReviewContext.Provider>
     </div>
 
     </div>
     {modal?.type === 'help' && <HelpDialog close={closeModal} />}
     {modal?.type === 'appearance' && <AppearanceDialog close={closeModal} />}
     {modal?.type === 'debug' && <DebugPanel close={closeModal} />}
-    {modal?.type === 'topic' && state && <TopicDialog mode={modal.mode} state={state} close={closeModal} notify={notify} done={(topic, errors) => { void refresh().catch(() => {}); closeModal(); setGroupReload(value => value + 1); if (modal.mode.type === 'create') notify('话题已发布'); else if (modal.mode.type === 'edit') notify('话题已更新'); if (errors.length) setError(`部分参与者未能加入或未收到消息：${errors.join('；')}`); navigate(`topic:${topic.id}`); }} />}
-    {modal?.type === 'replaceDraft' && <ModalShell title="替换当前群组草稿？" subtitle={`将 ${modal.sourceName} 的消息转交为任务，当前草稿需要先处理。`} close={closeModal}><div className="modal-fields"><p className="draft-replace-preview">{modal.draft || '当前草稿已选择接收成员。'}</p><p className="form-note">保留草稿会取消这次转交。替换后，可编辑任务内容并选择接收成员；创建任务仍需你提交。</p></div><div className="modal-footer"><button className="button secondary" onClick={closeModal}>保留当前草稿</button><button className="button primary" onClick={() => { modal.proceed(); closeModal(); }}>替换为转交任务</button></div></ModalShell>}
+    {modal?.type === 'topic' && state && <TopicDialog mode={modal.mode} state={state} close={closeModal} notify={notify} done={(topic, errors) => { void refresh().catch(() => {}); closeModal(); setGroupReload(value => value + 1); if (modal.mode.type === 'create') notify('项目已创建'); else if (modal.mode.type === 'edit') notify('项目已更新'); if (errors.length) setError(`部分参与者未能加入或未收到消息：${errors.join('；')}`); navigate(`topic:${topic.id}`); }} />}
+    {modal?.type === 'replaceDraft' && <ModalShell title="替换当前项目草稿？" subtitle={`将 ${modal.sourceName} 的消息转交为任务，当前草稿需要先处理。`} close={closeModal}><div className="modal-fields"><p className="draft-replace-preview">{modal.draft || '当前草稿已选择接收成员。'}</p><p className="form-note">保留草稿会取消这次转交。替换后，可编辑任务内容并选择接收成员；创建任务仍需你提交。</p></div><div className="modal-footer"><button className="button secondary" onClick={closeModal}>保留当前草稿</button><button className="button primary" onClick={() => { modal.proceed(); closeModal(); }}>替换为转交任务</button></div></ModalShell>}
     {modal?.type === 'shareLink' && <ShareDialog group={modal.group} session={modal.session} close={closeModal} notify={notify} />}
     {modal?.type === 'groupDirectories' && state && <GroupWorkspacePermissions group={state.groups.find(item => item.id === modal.group.id) ?? modal.group} members={state.sessions.filter(item => item.groupId === modal.group.id)} backends={state.backends} close={closeModal} refresh={refresh} />}
     {modal?.type === 'directories' && state && <WorkspacePermissions session={state.sessions.find(item => item.id === modal.session.id) ?? modal.session} backend={state.backends.find(item => item.id === modal.session.backend)!} close={closeModal} refresh={refresh} />}
-    {modal && modal.type !== 'help' && modal.type !== 'appearance' && modal.type !== 'debug' && modal.type !== 'topic' && modal.type !== 'replaceDraft' && modal.type !== 'shareLink' && modal.type !== 'directories' && modal.type !== 'groupDirectories' && state && <AppModal modal={modal} state={state} close={closeModal} done={async (session?: Session, group?: Group) => { await refresh().catch(() => {}); closeModal(); if (group) navigate(`group:${group.id}`); if (session) { if (session.groupId) navigate(`group:${session.groupId}`); openSession(session); } }} notify={notify} />}
+    {modal && modal.type !== 'help' && modal.type !== 'appearance' && modal.type !== 'debug' && modal.type !== 'topic' && modal.type !== 'replaceDraft' && modal.type !== 'shareLink' && modal.type !== 'directories' && modal.type !== 'groupDirectories' && state && <AppModal modal={modal} state={state} close={closeModal} done={async (session?: Session, group?: Group) => { await refresh().catch(() => {}); closeModal(); if (group) navigate(`topic:${group.id}`); if (session) { if (session.groupId) navigate(`topic:${session.groupId}`); openSession(session); } }} notify={notify} />}
     {toast && <div className="toast" role="status"><CheckCheck size={16} />{toast}<button aria-label="关闭提示" onClick={() => setToast('')}><X size={14} /></button></div>}
   </div>;
 }
 
-function SessionCard({ session, active, canFork, onOpen, onRename, onFork, onPin, onArchive, onPurge, onCopyDirectory, onShare }: {
+function SessionCard({ session, active, canFork, onOpen, onRename, onFork, onPin, onArchive, onPurge, onCopyDirectory, onShare, restart, forkReason }: {
   session: Session; active: boolean; canFork: boolean; onShare: () => void; onOpen: (invoker?: HTMLElement) => void; onRename: () => void; onFork: () => void; onPin: () => void; onArchive: () => void; onPurge: () => void; onCopyDirectory: () => void;
+  /** Orca's restart chip: the same directory and native identity, one click; failure shown here. */
+  restart?: { busy: boolean; error: string; start: () => void };
+  forkReason?: string;
 }) {
   const [menu, setMenu] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -838,9 +863,10 @@ function SessionCard({ session, active, canFork, onOpen, onRename, onFork, onPin
         <div className="card-prompt"><p title={session.lastUserInput || preview}>{session.lastUserInput || preview}</p></div>
       </div>
       {session.status !== 'idle' && session.status !== 'stopped' && <span className="card-state"><StatusBadge session={session} /></span>}
+      {restart && <span className={`card-restart${session.status !== 'idle' && session.status !== 'stopped' ? ' beside-state' : ''}`}><button type="button" className="restart-chip" disabled={restart.busy} title={t('session.restartHint')} onClick={event => { event.stopPropagation(); restart.start(); }}>{restart.busy ? <LoaderCircle size={11} className="spin" /> : <RotateCcw size={11} />}{t(restart.busy ? 'session.restarting' : 'session.restart')}</button>{restart.error && <small role="alert" className="restart-error" title={restart.error}>{t('session.restartFailed', { reason: restart.error })}</small>}</span>}
     </div>
     <div className="card-activity"><time dateTime={session.lastActivity} title={new Date(session.lastActivity).toLocaleString('zh-CN')}>{relativeTime(session.lastActivity)}</time>
-      <span className="card-menu-anchor" ref={menuRef}><button ref={menuButtonRef} className="icon-button" aria-label={`${session.title} 的更多操作`} aria-expanded={menu} onClick={() => setMenu(!menu)}><Ellipsis size={15} /></button>{menu && <div className="dropdown-menu"><button onClick={() => { menuButtonRef.current?.focus(); onRename(); setMenu(false); }}><Pencil size={14} />改名</button><button onClick={() => { menuButtonRef.current?.focus(); onPin(); setMenu(false); }}><Pin size={14} />{session.pinned ? '取消置顶' : '置顶会话'}</button><button disabled={!canFork} title={canFork ? undefined : !session.nativeSessionId || session.forkPending ? '请先启动原生会话并完成初始化' : '该后端暂不可 Fork'} onClick={() => { menuButtonRef.current?.focus(); onFork(); setMenu(false); }}><GitFork size={14} />Fork 会话</button><button aria-label={`复制 ${session.title} 的工作目录`} title={session.cwd} onClick={() => { menuButtonRef.current?.focus(); onCopyDirectory(); setMenu(false); }}><Copy size={14} />复制工作目录</button><button onClick={() => { menuButtonRef.current?.focus(); onShare(); setMenu(false); }}><Link2 size={14} />分享会话</button><span /><button title={session.archived ? '从垃圾桶恢复会话' : '停止当前任务并移入垃圾桶；原生会话和历史保留，可恢复'} onClick={() => { onArchive(); setMenu(false); }}>{session.archived ? <ArchiveRestore size={14} /> : <Trash2 size={14} />}{session.archived ? '恢复会话' : '移入垃圾桶'}</button>{session.archived && <button title="从 Dili 永久清理这条记录；原生会话和历史保留，清理后不能恢复" onClick={() => { onPurge(); setMenu(false); }}><Trash2 size={14} />清理</button>}</div>}</span></div>
+      <span className="card-menu-anchor" ref={menuRef}><button ref={menuButtonRef} className="icon-button" aria-label={`${session.title} 的更多操作`} aria-expanded={menu} onClick={() => setMenu(!menu)}><Ellipsis size={15} /></button>{menu && <div className="dropdown-menu"><button onClick={() => { menuButtonRef.current?.focus(); onRename(); setMenu(false); }}><Pencil size={14} />改名</button><button onClick={() => { menuButtonRef.current?.focus(); onPin(); setMenu(false); }}><Pin size={14} />{session.pinned ? '取消置顶' : '置顶会话'}</button><button disabled={!canFork} title={canFork ? undefined : forkReason} onClick={() => { menuButtonRef.current?.focus(); onFork(); setMenu(false); }}><GitFork size={14} />Fork 会话</button><button aria-label={`复制 ${session.title} 的工作目录`} title={session.cwd} onClick={() => { menuButtonRef.current?.focus(); onCopyDirectory(); setMenu(false); }}><Copy size={14} />复制工作目录</button><button onClick={() => { menuButtonRef.current?.focus(); onShare(); setMenu(false); }}><Link2 size={14} />分享会话</button><span /><button title={session.archived ? '从垃圾桶恢复会话' : '停止当前任务并移入垃圾桶；原生会话和历史保留，可恢复'} onClick={() => { onArchive(); setMenu(false); }}>{session.archived ? <ArchiveRestore size={14} /> : <Trash2 size={14} />}{session.archived ? '恢复会话' : '移入垃圾桶'}</button>{session.archived && <button title="从 Dili 永久清理这条记录；原生会话和历史保留，清理后不能恢复" onClick={() => { onPurge(); setMenu(false); }}><Trash2 size={14} />清理</button>}</div>}</span></div>
   </article>;
 }
 
@@ -855,7 +881,7 @@ function CreateMenu({ items, disabled }: { items: { label: string; icon: ReactNo
     document.addEventListener('mousedown', outside); document.addEventListener('keydown', escape);
     return () => { document.removeEventListener('mousedown', outside); document.removeEventListener('keydown', escape); };
   }, [open]);
-  return <div className="create-menu" ref={ref}><button className="button primary new-contact" aria-label="新建" title="新建会话、发起群聊或导入" aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => setOpen(!open)}><Plus size={17} /></button>
+  return <div className="create-menu" ref={ref}><button className="button primary new-contact" aria-label="新建" title="新建会话、新建项目或导入" aria-haspopup="menu" aria-expanded={open} disabled={disabled} onClick={() => setOpen(!open)}><Plus size={17} /></button>
     {open && <div className="dropdown-menu" role="menu">{items.map(item => <button key={item.label} role="menuitem" onClick={() => { setOpen(false); ref.current?.querySelector<HTMLButtonElement>('button')?.focus(); item.onSelect(); }}>{item.icon}{item.label}</button>)}</div>}</div>;
 }
 
@@ -891,7 +917,7 @@ function FilterMenu({ active, reset, children }: { active: boolean; reset: () =>
 function EmptyState({ filtered, view, group, backendCount, connections, create, importSessions, clear }: { filtered: boolean; view: View; group: boolean; backendCount: number; connections: () => void; create: () => void; importSessions: () => void; clear: () => void }) {
   const waiting = view === 'attention'; const archive = view === 'archive'; const running = view === 'running';
   const first = !filtered && !waiting && !archive && !running && !group;
-  return <div className="empty-state">{filtered ? <Search size={26} strokeWidth={1.5} /> : waiting ? <CheckCheck size={26} strokeWidth={1.5} /> : group ? <UsersRound size={26} strokeWidth={1.5} /> : archive ? <Trash2 size={26} strokeWidth={1.5} /> : <MessageSquare size={26} strokeWidth={1.5} />}<h3>{filtered ? '没有找到匹配的会话' : running ? '目前没有正在执行的任务' : waiting ? '没有未读的提醒' : archive ? '垃圾桶是空的' : group ? '群组还没有成员' : '还没有会话'}</h3><p>{filtered ? '试试其他关键词，或调整后端与状态筛选。' : running ? '会话开始执行任务后会出现在这里。' : waiting ? '会话等待输入、审批或出现异常时会在这里出现，打开后即视为已读。' : archive ? '移入垃圾桶的会话和群聊会保留在这里，可随时恢复；会话也可以在卡片菜单中清理。' : group ? '新建会话，或将已有会话 Fork 入群。' : backendCount ? '新建一个会话，或导入本机已有的原生对话。' : '尚未检测到本机 Agent，可先查看后端安装情况；已有历史仍可尝试导入。'}</p><div>{filtered ? <button className="button secondary" onClick={clear}>清除筛选</button> : !waiting && !archive && !running && <><button className="button primary" onClick={create}><Plus size={15} />{group ? '添加成员' : '新建会话'}</button>{!group && <button className="button secondary" onClick={importSessions}><ArrowDownToLine size={15} /> 导入已有对话</button>}</>}</div>{first && <button className="text-button" onClick={connections}>{backendCount ? '查看后端连接与能力' : '查看后端安装情况'}<ArrowRight size={13} /></button>}</div>;
+  return <div className="empty-state">{filtered ? <Search size={26} strokeWidth={1.5} /> : waiting ? <CheckCheck size={26} strokeWidth={1.5} /> : group ? <UsersRound size={26} strokeWidth={1.5} /> : archive ? <Trash2 size={26} strokeWidth={1.5} /> : <MessageSquare size={26} strokeWidth={1.5} />}<h3>{filtered ? '没有找到匹配的会话' : running ? '目前没有正在执行的任务' : waiting ? '没有未读的提醒' : archive ? '垃圾桶是空的' : group ? '项目还没有会话' : '还没有会话'}</h3><p>{filtered ? '试试其他关键词，或调整后端与状态筛选。' : running ? '会话开始执行任务后会出现在这里。' : waiting ? '会话等待输入、审批或出现异常时会在这里出现，打开后即视为已读。' : archive ? '移入垃圾桶的会话和项目会保留在这里，可随时恢复；会话也可以在卡片菜单中清理。' : group ? '新建会话，或将已有会话 Fork 入群。' : backendCount ? '新建一个会话，或导入本机已有的原生对话。' : '尚未检测到本机 Agent，可先查看后端安装情况；已有历史仍可尝试导入。'}</p><div>{filtered ? <button className="button secondary" onClick={clear}>清除筛选</button> : !waiting && !archive && !running && <><button className="button primary" onClick={create}><Plus size={15} />{group ? '添加成员' : '新建会话'}</button>{!group && <button className="button secondary" onClick={importSessions}><ArrowDownToLine size={15} /> 导入已有对话</button>}</>}</div>{first && <button className="text-button" onClick={connections}>{backendCount ? '查看后端连接与能力' : '查看后端安装情况'}<ArrowRight size={13} /></button>}</div>;
 }
 
 function BackendSettings({ state, refresh, onCreate, local, onTerminal }: { state: AppState; refresh: () => void; onCreate: (backend: Backend) => void; local: boolean; onTerminal: (id: string) => void }) {
@@ -903,32 +929,43 @@ function BackendSettings({ state, refresh, onCreate, local, onTerminal }: { stat
 }
 
 function AppModal({ modal, state, close, done, notify }: { modal: Exclude<NonNullable<Modal>, { type: 'help' | 'appearance' | 'replaceDraft' | 'shareLink' | 'directories' | 'groupDirectories' | 'topic' }>; state: AppState; close: () => void; done: (session?: Session, group?: Group) => Promise<void>; notify: (message: string) => void }) {
-  const [title, setTitle] = useState(modal.type === 'rename' ? modal.session.title : modal.type === 'fork' ? `${modal.session.title} · Fork` : modal.type === 'handoff' ? `${modal.session.title} · 交接` : modal.type === 'group' ? modal.group?.title ?? '' : '');
+  const [title, setTitle] = useState(modal.type === 'rename' ? modal.session.title : modal.type === 'fork' ? `${modal.session.title} · Fork` : modal.type === 'handoff' ? `${modal.session.title} · 交接` : '');
   const [backend, setBackend] = useState<Backend>((modal.type === 'create' ? modal.backend : undefined) ?? state.backends.find((item) => item.installed && (modal.type !== 'handoff' || item.id !== modal.session.backend))?.id ?? 'claude');
   const recentSessions = useMemo(() => [...state.sessions].sort((first, second) => second.lastActivity.localeCompare(first.lastActivity)), [state.sessions]);
   const recentDirectories = [...new Set(recentSessions.map(session => session.cwd).filter(Boolean))].slice(0, 5);
-  const creationGroupId = modal.type === 'create' || modal.type === 'addMember' ? modal.groupId : undefined;
+  const creationGroupId = modal.type === 'create' ? modal.groupId : undefined;
+  const creationProject = creationGroupId ? state.groups.find(group => group.id === creationGroupId) : undefined;
+  // Inside a project the session works in the project directory, in a fresh
+  // git worktree on its own branch, or in a directory of its own.
+  const presetPlacement = modal.type === 'create' ? modal.placement : undefined;
+  const presetCwd = modal.type === 'create' ? modal.cwd : undefined;
+  const [placement, setPlacement] = useState<'group' | 'worktree' | 'directory'>(presetPlacement ?? (creationProject?.workspace ? 'group' : 'directory'));
+  const [worktreeName, setWorktreeName] = useState('');
+  const [worktreeFrom, setWorktreeFrom] = useState('');
+  const [branches, setBranches] = useState<{ current: string; branches: string[] } | null>(null);
+  useEffect(() => {
+    if (modal.type !== 'create' || !creationProject?.workspace) return;
+    let live = true;
+    api<{ git: boolean; current: string; branches: string[] }>(`/groups/${creationProject.id}/branches`).then(result => { if (live && result.git) setBranches({ current: result.current, branches: result.branches }); }).catch(() => {});
+    return () => { live = false; };
+  }, [modal.type, creationProject?.id, creationProject?.workspace]);
   const [cwd, setCwd] = useState(() => {
+    if (presetCwd) return presetCwd;
     if (!creationGroupId) return state.defaultCwd;
+    // A project's directory is the obvious place for its new session.
+    const projectRoot = state.groups.find(group => group.id === creationGroupId)?.workspace;
+    if (projectRoot) return projectRoot;
     const groupMember = recentSessions.find(session => session.groupId === creationGroupId && !session.archived)
       ?? recentSessions.find(session => session.groupId === creationGroupId);
     return groupMember?.cwd || state.defaultCwd;
   });
   const [forkCwd, setForkCwd] = useState(modal.type === 'fork' ? modal.session.cwd : state.defaultCwd);
-  const [goal, setGoal] = useState(modal.type === 'group' ? modal.group?.goal ?? '' : '');
-  const memberGroup = modal.type === 'addMember' ? state.groups.find((group) => group.id === modal.groupId) : undefined;
-  const [placement, setPlacement] = useState<'group' | 'worktree' | 'directory'>(memberGroup?.workspace ? 'group' : 'directory');
-  const [greet, setGreet] = useState(true);
-  const [groupWorkspace, setGroupWorkspace] = useState(modal.type === 'group' ? modal.group?.workspace ?? (modal.group ? '' : state.defaultCwd) : '');
-  const [groupPrompt, setGroupPrompt] = useState(modal.type === 'group' ? modal.group?.prompt?.trim() || DEFAULT_GROUP_PROMPT : DEFAULT_GROUP_PROMPT);
   const [text, setText] = useState(modal.type === 'share' ? modal.text : '');
   const [executionMode, setExecutionMode] = useState<ExecutionMode>('default');
   const [claudePermission, setClaudePermission] = useState('');
   useEffect(() => { if (!state.backends.find(item => item.id === backend)?.capabilities.autoMode) setExecutionMode('default'); }, [backend, state.backends]);
   const [handoffSummary, setHandoffSummary] = useState('请先检查当前工作区和文件状态，再继续完成原任务。');
   const [groupId, setGroupId] = useState(modal.type === 'fork' || modal.type === 'create' ? modal.groupId ?? '' : '');
-  const [sourceId, setSourceId] = useState('');
-  const [memberMode, setMemberMode] = useState<'new' | 'fork'>('new');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [discovered, setDiscovered] = useState<DiscoveredSession[] | null>(null);
@@ -941,7 +978,6 @@ function AppModal({ modal, state, close, done, notify }: { modal: Exclude<NonNul
   const backendInfo = state.backends.find((item) => item.id === backend);
   const claudeModes = backend === 'claude' ? backendInfo?.capabilities.permissionModes ?? [] : [];
   const launchSettings = backend === 'claude' ? { nativeSettings: claudePermission ? { permission: claudePermission } : undefined } : { executionMode };
-  const selectedSource = state.sessions.find((session) => session.id === sourceId);
   const filteredDiscovered = discovered?.filter((session) => `${session.title} ${session.cwd}`.toLowerCase().includes(discoverQuery.trim().toLowerCase()));
   useEffect(() => {
     if (modal.type !== 'import') return;
@@ -955,19 +991,10 @@ function AppModal({ modal, state, close, done, notify }: { modal: Exclude<NonNul
     setBusy(true); setError('');
     try {
       if (modal.type === 'rename') { await api(`/sessions/${modal.session.id}`, { title: title.trim() }, 'PATCH'); await done(); }
-      if (modal.type === 'create') { const session = await api<Session>('/sessions', { title: title.trim(), backend, cwd: cwd.trim(), ...launchSettings, groupId: modal.groupId || undefined }); await done(session); }
+      if (modal.type === 'create') { const inProject = !!creationProject?.workspace; const session = await api<Session>('/sessions', { title: title.trim(), backend, ...(inProject && placement !== 'directory' ? { placement, ...(placement === 'worktree' && worktreeName.trim() ? { worktreeName: worktreeName.trim() } : {}), ...(placement === 'worktree' && worktreeFrom.trim() ? { worktreeFrom: worktreeFrom.trim() } : {}) } : { cwd: cwd.trim(), ...(inProject ? { placement: 'directory' } : {}) }), ...launchSettings, groupId: modal.groupId || undefined }); await done(session); }
       if (modal.type === 'fork') { const session = await api<Session>(`/sessions/${modal.session.id}/fork`, { title: title.trim(), groupId: groupId || undefined, cwd: modal.session.backend === 'dsh' ? undefined : forkCwd.trim() }); notify('已创建 Fork 会话，原会话保留'); await done(session); }
       if (modal.type === 'handoff') { const result = await api<{ session: Session; prompt: string }>(`/sessions/${modal.session.id}/handoff`, { title: title.trim(), backend, cwd: cwd.trim(), summary: handoffSummary.trim() }); await copyToClipboard(result.prompt); notify('已创建目标会话，交接内容已复制'); await done(result.session); }
-      // The default template is stored as empty, so later template updates still apply.
-      const promptValue = groupPrompt.trim() === DEFAULT_GROUP_PROMPT.trim() ? '' : groupPrompt.trim();
-      if (modal.type === 'group') { const group = modal.group ? await api<Group>(`/groups/${modal.group.id}`, { title: title.trim(), goal: goal.trim(), prompt: promptValue, workspace: groupWorkspace.trim() }, 'PATCH') : await api<Group>('/groups', { title: title.trim(), goal: goal.trim(), prompt: promptValue, workspace: groupWorkspace.trim() }); await done(undefined, group); }
-      if (modal.type === 'addMember') {
-        if (memberMode === 'fork' && !sourceId) throw new Error('请选择要 Fork 的会话');
-        const memberPlacement = selectedSource?.backend === 'dsh' && memberMode === 'fork' ? 'directory' : placement;
-        const session = memberMode === 'new' ? await api<Session>('/sessions', { title: title.trim(), backend, ...(memberPlacement === 'directory' ? { cwd: cwd.trim() } : {}), placement: memberPlacement, ...launchSettings, groupId: modal.groupId, briefing: greet ? 'greet' : 'silent' }) : await api<Session>(`/sessions/${sourceId}/fork`, { title: title.trim() || `${selectedSource?.title} · 群组`, groupId: modal.groupId, placement: memberPlacement, briefing: greet ? 'greet' : 'silent' });
-        notify(greet ? '成员已入群，正在阅读群说明并打招呼' : '成员已入群，已发送群说明'); await done(session);
-      }
-      if (modal.type === 'share') { await api(`/groups/${modal.session.groupId}/messages`, { text: text.trim(), kind: 'result', senderId: modal.session.id, recipientIds: [] }); notify('结果已分享到群组'); await done(); }
+      if (modal.type === 'share') { await api(`/groups/${modal.session.groupId}/messages`, { text: text.trim(), kind: 'result', senderId: modal.session.id, recipientIds: [] }); notify('结果已分享到项目'); await done(); }
     } catch (cause) { setError(cause instanceof Error ? cause.message : '操作失败'); }
     finally { setBusy(false); }
   };
@@ -985,8 +1012,8 @@ function AppModal({ modal, state, close, done, notify }: { modal: Exclude<NonNul
     }
     finally { setBusy(false); setImportId(null); }
   };
-  const titleLabel = modal.type === 'create' ? '新建会话' : modal.type === 'rename' ? '给会话改个名字' : modal.type === 'fork' ? 'Fork 会话' : modal.type === 'handoff' ? '转到其他平台' : modal.type === 'group' ? modal.group ? '编辑群组' : '创建协作群组' : modal.type === 'addMember' ? '添加群组成员' : modal.type === 'share' ? '分享结果到群组' : '导入已有对话';
-  const subtitle = modal.type === 'create' ? '选择 Agent，让下一段工作拥有独立的上下文。' : modal.type === 'fork' ? '延续这段上下文，开启另一条思路。原会话会保留。' : modal.type === 'handoff' ? '创建一个新的平台会话，原会话保持不变。交接内容会复制到剪贴板。' : modal.type === 'group' ? '把相关的会话组织起来，围绕同一个目标工作。' : modal.type === 'import' ? '发现本机已有的原生对话，添加到会话列表。' : modal.type === 'addMember' ? '每一位成员都有独立私聊，可以随时进入并纠正。' : modal.type === 'share' ? '检查并编辑内容，再将它作为成员结果记录到群组。' : '名称只影响 Dili 中的显示。';
+  const titleLabel = modal.type === 'create' ? '新建会话' : modal.type === 'rename' ? '给会话改个名字' : modal.type === 'fork' ? 'Fork 会话' : modal.type === 'handoff' ? '转到其他平台' : modal.type === 'share' ? '分享结果到项目' : '导入已有对话';
+  const subtitle = modal.type === 'create' ? '选择 Agent，让下一段工作拥有独立的上下文。' : modal.type === 'fork' ? '延续这段上下文，开启另一条思路。原会话会保留。' : modal.type === 'handoff' ? '创建一个新的平台会话，原会话保持不变。交接内容会复制到剪贴板。' : modal.type === 'import' ? '发现本机已有的原生对话，添加到会话列表。' : modal.type === 'share' ? '检查并编辑内容，再将它作为成员结果记录到项目。' : '名称只影响 Dili 中的显示。';
   const backendPicker = <fieldset className="backend-picker"><legend>选择后端</legend>{state.backends.map((item) => <button type="button" key={item.id} aria-pressed={backend === item.id} disabled={busy || (modal.type !== 'import' && !item.installed) || (modal.type === 'handoff' && item.id === modal.session.backend)} className={backend === item.id ? 'selected' : ''} onClick={() => setBackend(item.id)}><BackendAvatar backend={item.id} small /><strong>{BACKEND[item.id].short}</strong><small>{item.id === (modal.type === 'handoff' ? modal.session.backend : '') ? '当前平台' : item.installed ? '本机已安装' : '未安装'}</small>{backend === item.id && <Check size={14} />}</button>)}</fieldset>;
   const nameField = <label className="form-label">会话名称<input autoComplete="off" placeholder="例如：登录功能实现" value={title} onChange={(event) => setTitle(event.target.value)} maxLength={120} required /></label>;
   const cwdField = <div className="cwd-field"><DirectoryField label="工作目录" value={cwd} onChange={setCwd} disabled={busy} help="Agent 将在运行 Dili 的机器上使用这个目录。" />{recentDirectories.length > 0 && <details className="recent-directories"><summary>最近使用的目录</summary><div>{recentDirectories.map(directory => <button key={directory} type="button" title={directory} onClick={() => setCwd(directory)}><Folder size={13} /><span>{directory}</span>{cwd === directory && <Check size={13} />}</button>)}</div></details>}</div>;
@@ -996,21 +1023,17 @@ function AppModal({ modal, state, close, done, notify }: { modal: Exclude<NonNul
       const editingDirectory = importDirectory?.id === session.nativeSessionId;
       return <div className="discovered-entry" key={session.nativeSessionId}><div className="discovered-item"><BackendAvatar backend={session.backend} small /><div><strong>{session.title || session.nativeSessionId.slice(0, 12)}</strong><small title={session.cwd}>{shortPath(session.cwd)} · {relativeTime(session.lastActivity)}</small><div className="import-item-meta"><code>{session.nativeSessionId.slice(0, 24)}</code>{session.cwdAvailable === false && <span className="import-directory-warning">目录不可用</span>}{!exists && <button type="button" className="text-button" disabled={busy} onClick={() => { setImportDirectory(editingDirectory ? null : { id: session.nativeSessionId, cwd: session.cwd }); setError(''); }}>{editingDirectory ? '收起' : '更换目录'}</button>}</div></div><button className="button secondary small-button" type="button" disabled={busy || exists} onClick={() => void importSession(session)}>{importId === session.nativeSessionId ? <LoaderCircle size={14} className="spin" /> : exists ? <Check size={14} /> : <Plus size={14} />}{exists ? '已添加' : session.cwdAvailable === false && !editingDirectory ? '选择目录' : '添加'}</button></div>{editingDirectory && <div className="import-directory"><DirectoryField label="导入工作目录" value={importDirectory.cwd} onChange={cwd => setImportDirectory({ id: session.nativeSessionId, cwd })} disabled={busy} required={false} help="选择运行 Dili 的机器上的现有目录。历史上下文会保留，原项目文件需要你自行迁移。" /></div>}</div>;
     })}{!!discovered?.length && !filteredDiscovered?.length && <div className="discovery-empty"><Search size={26} /><p>没有匹配的原生对话</p><button type="button" className="text-button" onClick={() => setDiscoverQuery('')}>清除搜索</button></div>}{discoveryError ? <div className="discovery-empty"><p role="alert" className="form-error">{discoveryError}</p><button type="button" className="button secondary" onClick={() => setDiscoveryAttempt(value => value + 1)}>重新发现</button></div> : discovered?.length === 0 && <div className="discovery-empty"><Search size={26} /><p>尚未发现 {BACKEND[backend].short} 对话</p><small>先在原生工具中创建对话，或直接新建会话。</small></div>}</div></> : <div className="modal-fields">
-      {modal.type === 'addMember' && <div className="segmented-control"><button type="button" className={memberMode === 'new' ? 'selected' : ''} onClick={() => setMemberMode('new')}><Plus size={15} /> 新建会话</button><button type="button" className={memberMode === 'fork' ? 'selected' : ''} onClick={() => setMemberMode('fork')}><GitFork size={15} /> 从已有会话 Fork</button></div>}
-      {(modal.type === 'create' || (modal.type === 'addMember' && memberMode === 'new')) && backendPicker}
-      {modal.type === 'addMember' && memberMode === 'fork' && <><label className="form-label">来源会话<select required value={sourceId} onChange={(event) => { setSourceId(event.target.value); const source = state.sessions.find((session) => session.id === event.target.value); if (source) setTitle(`${source.title} · 群组`); }}><option value="">选择要延续的会话…</option>{state.sessions.filter((session) => !session.archived && !!session.nativeSessionId && !session.forkPending && state.backends.find((item) => item.id === session.backend)?.capabilities.fork).map((session) => <option key={session.id} value={session.id}>{session.title} · {BACKEND[session.backend].short}</option>)}</select></label><div className="form-note"><GitFork size={16} />通过后端原生能力 Fork 上下文。群组内的新会话独立运行，外面的原会话保持不变。</div></>}
-      {['create', 'rename', 'fork', 'addMember'].includes(modal.type) && nameField}
-      {modal.type === 'addMember' && <label className="checkbox-row"><input type="checkbox" checked={greet} disabled={busy} onChange={event => setGreet(event.target.checked)} /><span>入群后阅读群说明并打招呼<small>成员会收到一次完整的群说明（群目标、规则、工作区、成员和最近 5 条回答），然后在群里自我介绍。不勾选时只发送群说明，不打招呼。</small></span></label>}
-      {modal.type === 'addMember' && !(memberMode === 'fork' && selectedSource?.backend === 'dsh') && (memberGroup?.workspace ? <><fieldset className="placement-picker"><legend>工作位置</legend>{([['group', '群工作区', '与其他成员共用同一目录，能看到彼此的改动'], ['worktree', '独立工作树', '从群工作区仓库新建分支和工作树，完成后由你合并'], ['directory', memberMode === 'fork' ? '保留原目录' : '其他目录', memberMode === 'fork' ? '沿用来源会话的目录' : '选择群工作区以外的目录']] as const).map(([value, label, note]) => <label key={value} className={placement === value ? 'selected' : ''}><input type="radio" name="placement" value={value} checked={placement === value} disabled={busy} onChange={() => setPlacement(value)} /><span><strong>{label}</strong><small>{note}</small></span></label>)}</fieldset>{memberMode === 'fork' && selectedSource && placement === 'directory' && selectedSource.cwd !== memberGroup.workspace && <p className="form-note placement-warning"><CircleHelp size={16} />来源目录 {shortPath(selectedSource.cwd)} 与群工作区不同，这位成员看不到其他成员的改动。</p>}</> : <p className="form-note"><Folder size={16} />这个群还没有群工作区，{memberMode === 'new' ? '下方选择的目录会成为群工作区。' : '来源会话的目录会成为群工作区。'}</p>)}
-      {(modal.type === 'create' || (modal.type === 'addMember' && memberMode === 'new')) && <>{(modal.type === 'create' || placement === 'directory' || !memberGroup?.workspace) && cwdField}{backend === 'claude' ? <><label className="form-label">权限模式<select value={claudePermission} disabled={busy} onChange={event => setClaudePermission(event.target.value)}><option value="">原生默认</option>{claudePermissionChoices(claudeModes).map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}</select></label><p className="form-note">{claudePermission ? claudePermissionChoices([claudePermission])[0].description : '沿用 Claude 的原生权限配置。'} 图形对话与原生终端使用同一设置，之后可在会话中修改。</p>{!claudeModes.length && <p className="form-note">未检测到 Claude 可选权限模式，请更新 CLI 后刷新检测。</p>}</> : <><label className="form-label">执行模式<select value={executionMode} disabled={busy} onChange={event => setExecutionMode(event.target.value as ExecutionMode)}><option value="default">原生默认</option><option value="auto" disabled={!backendInfo?.capabilities.autoMode}>Auto · 自动审核</option></select></label><p className="form-note">{executionMode === 'auto' ? AUTO_MODE_NOTE[backend] : '沿用这个工具的原生权限配置。只影响当前会话。'}</p>{!backendInfo?.capabilities.autoMode && <p className="form-note">所选后端尚未检测到 Auto 支持，请更新后端后刷新检测。</p>}</>}</>}
+      {modal.type === 'create' && backendPicker}
+      {['create', 'rename', 'fork'].includes(modal.type) && nameField}
+      {modal.type === 'create' && creationProject?.workspace && <div className="form-label topic-placement-field"><span>{t('topic.placement')} · {creationProject.title}</span><div className="topic-placement" role="radiogroup" aria-label={t('topic.placement')}>{(['group', 'worktree', 'directory'] as const).map(value => <label key={value}><input type="radio" name="create-placement" checked={placement === value} disabled={busy || (value === 'worktree' && state.demo)} onChange={() => setPlacement(value)} />{t(value === 'group' ? 'topic.placementGroup' : value === 'worktree' ? 'topic.placementWorktree' : 'topic.placementDirectory')}</label>)}</div><p className="form-note">{placement === 'group' ? creationProject.workspace : placement === 'worktree' ? t('topic.placementWorktreeNote') : presetCwd ? t('topic.worktreeJoinNote', { path: presetCwd }) : ''}</p>{placement === 'worktree' && <label className="form-label">{t('topic.worktreeName')}<input value={worktreeName} maxLength={80} disabled={busy} placeholder={title.trim() || t('topic.worktreeName')} onChange={event => setWorktreeName(event.target.value)} /><small className="form-note">{t('topic.worktreeNameHelp')}</small></label>}{placement === 'worktree' && <label className="form-label">{t('topic.worktreeFrom')}<input list="worktree-from-branches" value={worktreeFrom} maxLength={200} disabled={busy} placeholder={branches?.current ? t('topic.worktreeFromDefault', { branch: branches.current }) : 'HEAD'} onChange={event => setWorktreeFrom(event.target.value)} /><datalist id="worktree-from-branches">{(branches?.branches ?? []).map(branch => <option key={branch} value={branch} />)}</datalist><small className="form-note">{t('topic.worktreeFromHelp')}</small></label>}</div>}
+        {modal.type === 'create' && <>{(!creationProject?.workspace || placement === 'directory') && cwdField}{backend === 'claude' ? <><label className="form-label">权限模式<select value={claudePermission} disabled={busy} onChange={event => setClaudePermission(event.target.value)}><option value="">原生默认</option>{claudePermissionChoices(claudeModes).map(choice => <option key={choice.id} value={choice.id}>{choice.label}</option>)}</select></label><p className="form-note">{claudePermission ? claudePermissionChoices([claudePermission])[0].description : '沿用 Claude 的原生权限配置。'} 图形对话与原生终端使用同一设置，之后可在会话中修改。</p>{!claudeModes.length && <p className="form-note">未检测到 Claude 可选权限模式，请更新 CLI 后刷新检测。</p>}</> : <><label className="form-label">执行模式<select value={executionMode} disabled={busy} onChange={event => setExecutionMode(event.target.value as ExecutionMode)}><option value="default">原生默认</option><option value="auto" disabled={!backendInfo?.capabilities.autoMode}>Auto · 自动审核</option></select></label><p className="form-note">{executionMode === 'auto' ? AUTO_MODE_NOTE[backend] : '沿用这个工具的原生权限配置。只影响当前会话。'}</p>{!backendInfo?.capabilities.autoMode && <p className="form-note">Auto 不可用：{availability('autoMode', backendInfo).reason}。更新后端后可刷新检测。</p>}</>}</>}
 
-      {modal.type === 'fork' && <><div className="fork-source"><BackendAvatar backend={modal.session.backend} small /><div><small>来源会话</small><strong>{modal.session.title}</strong></div><GitFork size={18} /></div><label className="form-label">新会话放在哪里<select value={groupId} onChange={(event) => setGroupId(event.target.value)}><option value="">独立会话</option>{state.groups.map((group) => <option key={group.id} value={group.id}>群组 · {group.title}</option>)}</select></label>{modal.session.backend === 'dsh' ? <p className="form-note"><CircleHelp size={16} />DeepSeek Harness 的 Fork 由原生界面处理，继续使用原工作目录。</p> : <DirectoryField label="新的工作目录" value={forkCwd} onChange={setForkCwd} disabled={busy} placeholder={modal.session.cwd} help="可沿用来源目录，或选择已有的隔离目录。" />}<p className="form-note"><CircleHelp size={16} />Fork 继承上下文；它不会自动创建 Git 分支或隔离文件。</p></>}
+      {modal.type === 'fork' && <><div className="fork-source"><BackendAvatar backend={modal.session.backend} small /><div><small>来源会话</small><strong>{modal.session.title}</strong></div><GitFork size={18} /></div><label className="form-label">新会话放在哪里<select value={groupId} onChange={(event) => setGroupId(event.target.value)}><option value="">不归入项目</option>{state.groups.filter(group => !group.archived).map((group) => <option key={group.id} value={group.id}>项目 · {group.title}</option>)}</select></label>{modal.session.backend === 'dsh' ? <p className="form-note"><CircleHelp size={16} />DeepSeek Harness 的 Fork 由原生界面处理，继续使用原工作目录。</p> : <DirectoryField label="新的工作目录" value={forkCwd} onChange={setForkCwd} disabled={busy} placeholder={modal.session.cwd} help="可沿用来源目录，或选择已有的隔离目录。" />}<p className="form-note"><CircleHelp size={16} />Fork 继承上下文；它不会自动创建 Git 分支或隔离文件。</p></>}
       {modal.type === 'handoff' && <><div className="fork-source"><BackendAvatar backend={modal.session.backend} small /><div><small>来源会话</small><strong>{modal.session.title}</strong></div><ArrowRightLeft size={18} /></div>{backendPicker}<label className="form-label">目标会话名称<input value={title} onChange={(event) => setTitle(event.target.value)} required maxLength={120} /></label><DirectoryField label="工作目录" value={cwd} onChange={setCwd} disabled={busy} help="默认沿用来源会话的工作目录。" /><label className="form-label">交接说明<textarea rows={5} value={handoffSummary} onChange={(event) => setHandoffSummary(event.target.value)} maxLength={12000} /></label><p className="form-note">会自动附加最近对话、来源平台和工作目录；创建后会复制完整交接内容。</p></>}
-      {modal.type === 'group' && <><label className="form-label">群组名称<input placeholder="例如：完成登录功能" value={title} onChange={(event) => setTitle(event.target.value)} required maxLength={120} /></label><label className="form-label">共同目标<textarea placeholder="希望完成什么？怎样算完成？" value={goal} onChange={(event) => setGoal(event.target.value)} rows={4} maxLength={4000} /></label><DirectoryField label="群工作区" value={groupWorkspace} onChange={setGroupWorkspace} disabled={busy} required={false} help="成员默认在这个目录中共同工作；Git 仓库还可为成员创建独立工作树。" /><label className="form-label">群 prompt<textarea className="group-prompt-field" value={groupPrompt} onChange={(event) => setGroupPrompt(event.target.value)} rows={8} maxLength={8000} /></label><p className="form-note">@ 指派任务时，成员先收到这段说明，再收到你引用的结论和任务。可用 {'{{group}}'}、{'{{goal}}'}、{'{{member}}'}、{'{{workspace}}'} 占位。{groupPrompt.trim() !== DEFAULT_GROUP_PROMPT.trim() && <button type="button" className="text-button" onClick={() => setGroupPrompt(DEFAULT_GROUP_PROMPT)}>恢复默认</button>}</p><p className="form-note"><UsersRound size={16} />创建后可新建成员，或将现有会话 Fork 入群。</p></>}
       {modal.type === 'share' && <><div className="fork-source"><BackendAvatar backend={modal.session.backend} small /><div><small>结果来自</small><strong>{modal.session.title}</strong></div></div><label className="form-label">分享内容<textarea rows={8} required placeholder="粘贴或整理成员的输出、结论与下一步…" value={text} onChange={(event) => setText(event.target.value)} maxLength={30000} /></label><p className="form-note">可以先在终端选中内容，再打开“分享结果”；也可以直接粘贴内容。</p></>}
-      {((modal.type === 'create' || (modal.type === 'addMember' && memberMode === 'new')) && !backendInfo?.installed) && <p className="form-error">请先在本机安装所选后端，再到“连接与能力”刷新检测。</p>}
+      {(modal.type === 'create' && !backendInfo?.installed) && <p className="form-error">请先在本机安装所选后端，再到“连接与能力”刷新检测。</p>}
     </div>}
     {error && <p role="alert" className="form-error modal-error">{error}</p>}
-    <div className="modal-footer"><button type="button" className="button secondary" disabled={busy} onClick={close}>{modal.type === 'import' ? '完成' : '取消'}</button>{modal.type !== 'import' && <button className="button primary" disabled={busy || ((modal.type === 'create' || (modal.type === 'addMember' && memberMode === 'new') || modal.type === 'handoff') && !backendInfo?.installed)}>{busy ? <LoaderCircle size={15} className="spin" /> : modal.type === 'fork' ? <GitFork size={15} /> : modal.type === 'handoff' ? <ArrowRightLeft size={15} /> : modal.type === 'share' ? <Share2 size={15} /> : modal.type === 'rename' || (modal.type === 'group' && modal.group) ? <Check size={15} /> : <Plus size={15} />}{modal.type === 'rename' || (modal.type === 'group' && modal.group) ? '保存修改' : modal.type === 'fork' ? '创建 Fork' : modal.type === 'handoff' ? '创建并继续' : modal.type === 'group' ? '创建群组' : modal.type === 'share' ? '分享到群组' : modal.type === 'addMember' ? memberMode === 'fork' ? 'Fork 入群' : '添加成员' : '创建会话'}</button>}</div>
+    <div className="modal-footer"><button type="button" className="button secondary" disabled={busy} onClick={close}>{modal.type === 'import' ? '完成' : '取消'}</button>{modal.type !== 'import' && <button className="button primary" disabled={busy || ((modal.type === 'create' || modal.type === 'handoff') && !backendInfo?.installed)}>{busy ? <LoaderCircle size={15} className="spin" /> : modal.type === 'fork' ? <GitFork size={15} /> : modal.type === 'handoff' ? <ArrowRightLeft size={15} /> : modal.type === 'share' ? <Share2 size={15} /> : modal.type === 'rename' ? <Check size={15} /> : <Plus size={15} />}{modal.type === 'rename' ? '保存修改' : modal.type === 'fork' ? '创建 Fork' : modal.type === 'handoff' ? '创建并继续' : modal.type === 'share' ? '分享到项目' : '创建会话'}</button>}</div>
   </form></ModalShell>;
 }

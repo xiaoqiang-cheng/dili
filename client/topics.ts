@@ -65,3 +65,20 @@ export function continuesPrevious(previous: Pick<GroupMessage, 'senderId' | 'sen
   const gap = Date.parse(message.createdAt) - Date.parse(previous.createdAt);
   return gap >= 0 && gap < CONTINUE_MS;
 }
+
+export interface WorktreeGroup { key: string; label: string; branch: string | null; sessions: Session[] }
+
+/** A project's live sessions grouped by where they work: the main directory
+ * first, then each isolated worktree by branch. Worktree headers only appear
+ * when some session has one, so a plain directory project stays a flat list. */
+export function sessionsByWorktree(sessions: Session[]): WorktreeGroup[] {
+  const live = sessions.filter(item => !item.archived).sort((a, b) => b.lastActivity.localeCompare(a.lastActivity));
+  const groups = new Map<string, WorktreeGroup>();
+  for (const item of live) {
+    const branch = item.worktree?.branch ?? null;
+    const key = branch ?? '';
+    const group = groups.get(key) ?? { key, label: branch ?? t('topic.mainTree'), branch, sessions: [] };
+    group.sessions.push(item); groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) => Number(a.branch !== null) - Number(b.branch !== null) || a.label.localeCompare(b.label));
+}

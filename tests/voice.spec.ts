@@ -55,7 +55,7 @@ async function fixture(page: Page, backend: 'codex' | 'claude' | 'dsh', options:
   let sends = 0;
   await page.route(/\/api\/sessions\/[^/]+\/(input|chat\/messages)$/, route => { if (route.request().method() === 'POST') sends++; return route.fulfill({ json: { generation: 'voice-generation', directSubmit: true, status: 'accepted', submitted: true } }); });
   await page.goto(options.group ? '/#/groups/' + group.id : '/#/contacts?session=' + contact.id);
-  const input = page.getByLabel(options.group ? '群组消息' : backend === 'dsh' ? '原生会话消息草稿' : backend === 'claude' ? '给 Claude 发送消息' : '给 Codex 发送消息');
+  const input = page.getByLabel(options.group ? '项目消息' : backend === 'dsh' ? '原生会话消息草稿' : backend === 'claude' ? '给 Claude 发送消息' : '给 Codex 发送消息');
   await expect(input).toBeVisible();
   return { input, traffic, sends: () => sends, stats: () => page.evaluate(() => (window as unknown as { voiceStats: { opened: number; stopped: number } }).voiceStats) };
 }

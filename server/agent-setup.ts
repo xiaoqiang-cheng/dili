@@ -245,8 +245,8 @@ export class AgentSetup {
   /** The OpenAI-compatible API the user configured here for dsh, else for Pi:
    * Dili's own coordinator reuses it. Null when neither has a managed provider
    * with a key. The key is returned to the server only, never to a browser. */
-  async managedApi(): Promise<{ baseUrl: string; model: string; apiKey: string; source: 'dsh' | 'pi' } | null> {
-    for (const id of ['dsh', 'pi'] as const) {
+  async managedApi(only?: 'dsh' | 'pi'): Promise<{ baseUrl: string; model: string; apiKey: string; source: 'dsh' | 'pi' } | null> {
+    for (const id of only ? [only] : (['dsh', 'pi'] as const)) {
       try {
         const info = await this.info(id);
         if (!info.baseUrl || info.error) continue;
@@ -262,6 +262,12 @@ export class AgentSetup {
       } catch { /* An unreadable native file means this source is unavailable. */ }
     }
     return null;
+  }
+  /** Every managed provider with a usable key, so the owner can choose one for 嘀哩. */
+  async managedSources(): Promise<{ id: 'dsh' | 'pi'; model: string }[]> {
+    const found: { id: 'dsh' | 'pi'; model: string }[] = [];
+    for (const id of ['dsh', 'pi'] as const) { const api = await this.managedApi(id); if (api) found.push({ id, model: api.model }); }
+    return found;
   }
   async command(id: Backend, action: SetupAction): Promise<string> {
     if (!['install', 'login', 'native'].includes(action)) invalid('未知的安装引导操作');

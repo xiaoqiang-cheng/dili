@@ -13,7 +13,7 @@ function environment(): NodeJS.ProcessEnv {
   for (const key of Object.keys(env)) if (/^GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|NAMESPACE|CEILING_DIRECTORIES)$/u.test(key)) delete env[key];
   return env;
 }
-async function git(cwd: string, args: string[], timeout = 30_000): Promise<string> {
+export async function git(cwd: string, args: string[], timeout = 30_000): Promise<string> {
   try { return (await exec('git', ['--no-pager', ...args], { cwd, env: environment(), timeout, maxBuffer: 4 * 1024 * 1024 })).stdout.toString().trim(); }
   catch (cause) {
     const error = cause as { stderr?: Buffer | string; message?: string };
@@ -40,9 +40,14 @@ export async function repositoryOf(workspace: string): Promise<{ root: string; p
 
 /** Adds a worktree on a new branch from the workspace's current HEAD. The
  * worktree lives under Dili's data directory, never inside the user's folders. */
-export async function createWorktree(options: { dataDir: string; workspace: string; group: string; member: string; id: string }): Promise<{ worktree: MemberWorktree; cwd: string }> {
+export async function createWorktree(options: { dataDir: string; workspace: string; group: string; member: string; id: string; branch?: string; from?: string }): Promise<{ worktree: MemberWorktree; cwd: string }> {
   const repo = await repositoryOf(options.workspace) ?? fail('群工作区不是 Git 仓库，无法创建独立工作树');
-  const branch = `dili/${branchSlug(options.group)}/${branchSlug(options.member)}-${options.id.slice(0, 6)}`;
+  const branch = options.branch ?? `dili/${branchSlug(options.group)}/${branchSlug(options.member)}-${options.id.slice(0, 6)}`;
+  // Orca's start-from ref: any branch, tag or commit; default is the project's HEAD.
+  if (options.from?.trim()) {
+    if (!/^[\w./@^~-]{1,200}$/.test(options.from.trim()) || options.from.trim().startsWith('-')) fail('起点引用无效');
+    repo.head = await git(repo.root, ['rev-parse', '--verify', '--quiet', `${options.from.trim()}^{commit}`], 5000).catch(() => fail(`找不到起点 ${options.from!.trim()}`));
+  }
   const path = join(options.dataDir, 'worktrees', options.id);
   await mkdir(join(options.dataDir, 'worktrees'), { recursive: true, mode: 0o700 });
   await git(repo.root, ['worktree', 'add', '-b', branch, path, repo.head], 120_000);
@@ -71,7 +76,7 @@ export async function mergeWorktree(worktree: MemberWorktree, memberTitle: strin
   if (before.uncommitted) fail(`成员工作树还有 ${before.uncommitted} 处未提交改动，请让成员提交后再合并`);
   if (before.workspaceDirty) fail(`群工作区有 ${before.workspaceDirty} 处未提交改动，请先提交或暂存`);
   if (!before.ahead) fail('成员分支没有新的提交，无需合并');
-  try { await git(worktree.repository, ['merge', '--no-ff', '--no-edit', '-m', `合并群聊成员 ${memberTitle} 的分支 ${worktree.branch}`, worktree.branch], 120_000); }
+  try { await git(worktree.repository, ['merge', '--no-ff', '--no-edit', '-m', `合并项目会话 ${memberTitle} 的分支 ${worktree.branch}`, worktree.branch], 120_000); }
   catch (error) {
     const conflicts = await git(worktree.repository, ['diff', '--name-only', '--diff-filter=U']).catch(() => '');
     await git(worktree.repository, ['merge', '--abort']).catch(() => {});
@@ -82,6 +87,11 @@ export async function mergeWorktree(worktree: MemberWorktree, memberTitle: strin
 }
 
 /** Removes the worktree directory only; the branch and its commits remain. */
+/** Local branches of the repository, for naming a new worktree without collisions. */
+export async function localBranches(repository: string): Promise<string[]> {
+  try { return (await git(repository, ['for-each-ref', '--format=%(refname:short)', 'refs/heads'], 10_000)).split('\n').filter(Boolean); } catch { return []; }
+}
+
 export async function removeWorktree(worktree: MemberWorktree) {
   await git(worktree.repository, ['worktree', 'remove', worktree.path]);
 }

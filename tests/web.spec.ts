@@ -49,30 +49,28 @@ test('contacts, native terminal, fork and directed group collaboration work in t
   await page.reload();
   await expect(page.getByRole('heading', { name: '浏览器验收 · 已改名', exact: true })).toBeVisible();
 
-  await page.getByRole('button', { name: '新建', exact: true }).click(); await page.getByRole('menuitem', { name: '发起群聊', exact: true }).click();
-  await page.getByRole('dialog').getByLabel('群组名称').fill('浏览器协作验收');
-  await page.getByRole('dialog').getByLabel('共同目标').fill('验证联系人 Fork、单独纠正与结果共享。');
-  await page.getByRole('dialog').getByRole('button', { name: '创建群组', exact: true }).click();
-  await page.getByRole('button', { name: '添加成员', exact: true }).first().click();
-  await page.getByRole('button', { name: '从已有会话 Fork', exact: true }).click();
-  await page.getByRole('combobox', { name: '来源会话' }).selectOption({ label: 'Dili · 开发笔记 · Codex' });
-  await page.getByRole('dialog').getByLabel('会话名称').fill('群组实现成员');
-  await page.getByRole('button', { name: 'Fork 入群', exact: true }).click();
-  await expect(page.getByRole('dialog', { name: '群组实现成员 的私聊' })).toBeVisible();
-  await expect(page.getByRole('button', { name: '停止进程', exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '关闭会话', exact: true }).click();
+  // A project with a forked contact, started so a terminal task can be staged.
+  const headers = await mutationHeaders(page.request);
+  const stateNow = await (await page.request.get('/api/state')).json() as { defaultCwd: string; sessions: { id: string; title: string }[] };
+  const project = await (await page.request.post('/api/groups', { data: { title: '浏览器协作验收', goal: '验证会话 Fork、单独纠正与结果共享。', workspace: stateNow.defaultCwd }, headers })).json() as { id: string };
+  const source = stateNow.sessions.find(item => item.title === 'Dili · 开发笔记')!;
+  expect(source, 'the demo notebook contact').toBeTruthy();
+  const forked = await (await page.request.post(`/api/sessions/${source.id}/fork`, { data: { title: '群组实现成员', groupId: project.id, placement: 'directory' }, headers })).json() as { id: string };
+  expect((await page.request.post(`/api/sessions/${forked.id}/start`, { data: {}, headers })).ok()).toBeTruthy();
+  await page.goto(`/#/topics/${project.id}`);
+  await expect(page.getByLabel('项目消息')).toBeVisible();
   // @-assignment sends at once; a running terminal member gets the task staged.
-  await page.getByLabel('群组消息').fill('请验证卡片改名，保留原始联系人。');
+  await page.getByLabel('项目消息').fill('请验证卡片改名，保留原始联系人。');
   await page.locator('.recipient-picker').getByRole('button', { name: /群组实现成员/ }).click();
-  await page.getByRole('button', { name: '发送任务', exact: true }).click();
+  await page.getByRole('button', { name: '发送', exact: true }).click();
   await expect(page.getByText('请验证卡片改名，保留原始联系人。', { exact: true })).toBeVisible();
   await expect(page.getByText('已填入 · 在私聊按回车发送')).toBeVisible();
   await page.locator('.delivery-state').getByRole('button', { name: /进入/ }).click();
   await expect(page.getByRole('dialog', { name: '群组实现成员 的私聊' })).toBeVisible();
   await page.locator('.xterm-helper-textarea').press('Enter');
-  await page.getByRole('button', { name: '分享结果到群组', exact: true }).click();
+  await page.getByRole('button', { name: '分享结果到项目', exact: true }).click();
   await page.getByRole('dialog').getByLabel('分享内容').fill('已确认：原始联系人保留，群内成员可独立纠正。');
-  await page.getByRole('button', { name: '分享到群组', exact: true }).click();
+  await page.getByRole('button', { name: '分享到项目', exact: true }).click();
   await page.getByRole('button', { name: '关闭会话', exact: true }).click();
   await expect(page.getByText('已确认：原始联系人保留，群内成员可独立纠正。', { exact: true })).toBeVisible();
   await expect(page.getByText('已填入 · 在私聊按回车发送')).toBeVisible();
@@ -96,9 +94,10 @@ async function createTestGroup(page: import('@playwright/test').Page, title: str
 }
 
 async function openGroup(page: import('@playwright/test').Page, title: string) {
-  await page.getByRole('button', { name: new RegExp('进入群聊 ' + title) }).click();
+  await page.goto('/#/topics');
+  await page.locator('.topic-channel', { hasText: title }).locator('.topic-channel-main').click();
   await expect(page.getByRole('heading', { name: title, level: 1 })).toBeVisible();
-  await expect(page.getByLabel('群组消息')).toBeVisible();
+  await expect(page.getByLabel('项目消息')).toBeVisible();
 }
 
 test('keyboard navigation keeps modal focus, leaves the workbench interactive, and Escape never closes the session', async ({ page }) => {
@@ -154,40 +153,40 @@ test('group drafts survive navigation and reload, and failed sends preserve the 
   await createTestGroup(page, '草稿回归乙');
   await page.goto('/');
   await openGroup(page, '草稿回归甲');
-  await page.getByLabel('群组消息').fill('这段草稿需要在导航与刷新后保留。');
+  await page.getByLabel('项目消息').fill('这段草稿需要在导航与刷新后保留。');
   await openGroup(page, '草稿回归乙');
-  await expect(page.getByLabel('群组消息')).toHaveValue('');
-  await page.getByLabel('群组消息').fill('另一个群组的独立草稿。');
+  await expect(page.getByLabel('项目消息')).toHaveValue('');
+  await page.getByLabel('项目消息').fill('另一个群组的独立草稿。');
   await openGroup(page, '草稿回归甲');
-  await expect(page.getByLabel('群组消息')).toHaveValue('这段草稿需要在导航与刷新后保留。');
+  await expect(page.getByLabel('项目消息')).toHaveValue('这段草稿需要在导航与刷新后保留。');
   await page.reload();
   await openGroup(page, '草稿回归甲');
-  await expect(page.getByLabel('群组消息')).toHaveValue('这段草稿需要在导航与刷新后保留。');
+  await expect(page.getByLabel('项目消息')).toHaveValue('这段草稿需要在导航与刷新后保留。');
 
   await page.route(`**/api/groups/${first.id}/messages`, route => route.fulfill({ status: 503, contentType: 'text/plain', body: 'temporary failure' }));
   await page.getByRole('button', { name: '发送', exact: true }).click();
   await expect(page.getByRole('alert')).toContainText('本地服务暂时无法处理请求 (503)');
-  await expect(page.getByLabel('群组消息')).toHaveValue('这段草稿需要在导航与刷新后保留。');
+  await expect(page.getByLabel('项目消息')).toHaveValue('这段草稿需要在导航与刷新后保留。');
   await page.unroute(`**/api/groups/${first.id}/messages`);
-  await page.getByLabel('群组消息').press('Control+Enter');
+  await page.getByLabel('项目消息').press('Control+Enter');
   await expect(page.getByText('这段草稿需要在导航与刷新后保留。', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('群组消息')).toHaveValue('');
+  await expect(page.getByLabel('项目消息')).toHaveValue('');
   await openGroup(page, '草稿回归乙');
-  await expect(page.getByLabel('群组消息')).toHaveValue('另一个群组的独立草稿。');
+  await expect(page.getByLabel('项目消息')).toHaveValue('另一个群组的独立草稿。');
   await openGroup(page, '草稿回归甲');
-  await expect(page.getByLabel('群组消息')).toHaveValue('');
+  await expect(page.getByLabel('项目消息')).toHaveValue('');
 });
 
 test('group history failures have their own retry without losing the workspace', async ({ page }) => {
   const group = await createTestGroup(page, '加载恢复回归');
   await page.route(`**/api/groups/${group.id}`, route => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: '临时读取失败' }) }));
   await page.goto('/');
-  await page.getByRole('button', { name: /进入群聊 加载恢复回归/ }).click();
-  await expect(page.getByRole('alert')).toContainText('群组动态加载失败：临时读取失败');
+  await page.goto('/#/topics'); await page.locator('.topic-channel', { hasText: '加载恢复回归' }).locator('.topic-channel-main').click();
+  await expect(page.getByRole('alert')).toContainText('项目动态加载失败：临时读取失败');
   await expect(page.getByRole('heading', { name: '加载恢复回归', level: 1 })).toBeVisible();
   await page.unroute(`**/api/groups/${group.id}`);
-  await page.getByRole('button', { name: '重试群组动态', exact: true }).click();
-  await expect(page.getByLabel('群组消息')).toBeVisible();
+  await page.getByRole('button', { name: '重试项目动态', exact: true }).click();
+  await expect(page.getByLabel('项目消息')).toBeVisible();
   await expect(page.getByRole('alert')).not.toBeVisible();
 });
 
@@ -237,19 +236,19 @@ test('session bookmarks reload the same private context and browser history rest
 test('group bookmarks preserve members and unknown route IDs recover without trapping the workspace', async ({ page }) => {
   await page.goto('/');
   await openGroup(page, '登录体验优化');
-  await page.getByRole('button', { name: '群成员', exact: true }).click();
+  await page.getByRole('button', { name: '项目会话', exact: true }).click();
   await page.locator('.group-members-row').filter({ hasText: '梳理登录流程' }).getByRole('button', { name: '私聊', exact: true }).click();
   const bookmark = page.url();
-  expect(bookmark).toMatch(/#\/groups\/[\w-]+\?session=[\w-]+$/);
+  expect(bookmark).toMatch(/#\/topics\/[\w-]+\?session=[\w-]+$/);
   await page.reload();
   await expect(page.getByRole('dialog', { name: '梳理登录流程 的私聊' })).toBeVisible();
   await page.getByRole('navigation', { name: '会话关系' }).getByRole('button', { name: '登录体验优化', exact: true }).click();
   await expect(page.getByRole('dialog')).not.toBeVisible();
-  await expect(page).toHaveURL(/#\/groups\/[\w-]+$/);
+  await expect(page).toHaveURL(/#\/topics\/[\w-]+$/);
   await expect(page.getByRole('heading', { name: '登录体验优化', level: 1 })).toBeVisible();
 
   await page.goto('/#/groups/missing-group?session=missing-session');
-  await expect(page).toHaveURL(/#\/contacts$/);
+  await expect(page).toHaveURL(/#\/topics$/);
   await expect(page.getByText('链接中的会话已不存在，已返回会话列表')).toBeVisible();
   await expect(page.getByRole('button', { name: '新建', exact: true })).toBeEnabled();
   await expect(page.locator('main')).not.toHaveAttribute('inert', '');
@@ -457,7 +456,7 @@ test('keyboard help is discoverable and workspace shortcuts do not steal typing 
   await expect(search).toHaveValue('?');
   await search.fill('');
   await openGroup(page, '登录体验优化');
-  const composer = page.getByLabel('群组消息');
+  const composer = page.getByLabel('项目消息');
   await composer.fill('正在编辑群组内容');
   await composer.press('Control+k');
   await expect(composer).toBeFocused();
@@ -500,8 +499,8 @@ test('many cards and long names, paths and group titles remain within desktop an
   }
   await page.screenshot({ path: 'artifacts/long-contacts-mobile.png', animations: 'disabled' });
   await page.setViewportSize({ width: 1440, height: 900 });
-  await page.getByRole('button', { name: new RegExp('进入群聊 ' + longGroup) }).click();
-  await expect(page.getByLabel('群组消息')).toBeVisible();
+  await page.goto('/#/topics'); await page.locator('.topic-channel', { hasText: longGroup }).locator('.topic-channel-main').click();
+  await expect(page.getByLabel('项目消息')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBeTruthy();
 });
 
@@ -528,7 +527,7 @@ test('unrelated session updates do not reload group history, while group revisio
       (window as unknown as { testEventSource: EventSource }).testEventSource.dispatchEvent(new MessageEvent('state', { data: JSON.stringify(data) }));
     }, state);
   }
-  await page.getByLabel('群组消息').fill('让无关事件完成渲染');
+  await page.getByLabel('项目消息').fill('让无关事件完成渲染');
   expect(historyRequests).toBe(initial);
   const target = state.groups.find(item => item.id === group.id)!;
   target.updatedAt = new Date(Date.parse(target.updatedAt) + 1000).toISOString();
@@ -538,7 +537,7 @@ test('unrelated session updates do not reload group history, while group revisio
   await expect.poll(() => historyRequests).toBe(initial + 1);
   await page.evaluate(() => (window as unknown as { testEventSource: EventSource }).testEventSource.dispatchEvent(new Event('open')));
   await expect.poll(() => historyRequests).toBeGreaterThan(initial + 1);
-  await expect(page.getByLabel('群组消息')).toHaveValue('让无关事件完成渲染');
+  await expect(page.getByLabel('项目消息')).toHaveValue('让无关事件完成渲染');
 });
 
 test('group messages become editable directed tasks with persistent source and explicit draft replacement', async ({ page }) => {
@@ -556,10 +555,10 @@ test('group messages become editable directed tasks with persistent source and e
   await page.goto(`/#/groups/${group.id}`);
   const original = page.locator(`#group-message-${source.id}`);
   await expect(original).toContainText('原始成员结果：先验证边界条件。');
-  const composer = page.getByLabel('群组消息');
+  const composer = page.getByLabel('项目消息');
   await composer.fill('必须保留的已有草稿');
   await original.getByRole('button', { name: '转交为任务', exact: true }).click();
-  const replacement = page.getByRole('dialog', { name: '替换当前群组草稿？' });
+  const replacement = page.getByRole('dialog', { name: '替换当前项目草稿？' });
   await expect(replacement.getByText('必须保留的已有草稿', { exact: true })).toBeVisible();
   await replacement.getByRole('button', { name: '保留当前草稿', exact: true }).click();
   await expect(composer).toHaveValue('必须保留的已有草稿');
@@ -582,7 +581,7 @@ test('group messages become editable directed tasks with persistent source and e
   await replacement.getByRole('button', { name: '替换为转交任务', exact: true }).click();
   await composer.fill(`${source.text}\n请由你完成第二轮验证。`);
   await page.locator('.recipient-picker').getByRole('button', { name: /转交来源成员/ }).click();
-  await page.getByRole('button', { name: '发送任务', exact: true }).click();
+  await page.getByRole('button', { name: '发送', exact: true }).click();
   const task = page.locator('.group-message.kind-task').filter({ hasText: '第二轮验证' });
   await expect(task).toBeVisible();
   await expect(task.locator('.message-source-link')).toContainText('转交来源成员');
@@ -616,7 +615,8 @@ test('execution filters distinguish an attached idle process from an active task
   await page.goto('/');
   await page.getByRole('button', { name: '筛选与排序', exact: true }).click();
   await page.getByLabel('会话排序').selectOption('name');
-  await expect(page.locator('.session-card:not(.group-card) h3')).toHaveText(['置顶空闲', '红点等待输入', '红点异常', '真正执行任务', '已读等待输入', '保留未读提醒', '已读异常', '已连接但空闲']);
+  // Needs-you (waiting / error, red dot or not) always comes before working.
+  await expect(page.locator('.session-card:not(.group-card) h3')).toHaveText(['置顶空闲', '红点等待输入', '红点异常', '已读等待输入', '已读异常', '真正执行任务', '保留未读提醒', '已连接但空闲']);
   await page.keyboard.press('Escape');
   await page.goto('/#/running');
   await expect(page.locator('.session-card:not(.group-card) h3')).toHaveText(['真正执行任务']);
@@ -654,11 +654,11 @@ test('card actions are reachable with keyboard and menu direction keys open a re
   await page.keyboard.press('Escape');
 });
 
-test('new group members inherit the group directory, while recent paths require an explicit choice and preserve edits', async ({ page }) => {
+test('new project sessions default to the project directory, while recent paths require an explicit choice and preserve edits', async ({ page }) => {
   const state = await mockWorkspace(page, snapshot => {
     const seed = snapshot.sessions[0];
     snapshot.defaultCwd = '/default/workspace';
-    snapshot.groups = [{ ...snapshot.groups[0], id: 'directory-group', title: '目录继承验收' }];
+    snapshot.groups = [{ ...snapshot.groups[0], id: 'directory-group', title: '目录继承验收', workspace: '/projects/group-current' }];
     snapshot.sessions = Array.from({ length: 8 }, (_, index) => ({ ...seed,
       id: `directory-${index}`, title: `目录成员 ${index}`, archived: false, running: false,
       cwd: index === 0 ? '/projects/group-old' : index === 1 ? '/projects/group-current' : `/projects/project-${Math.min(index, 6)}`,
@@ -667,14 +667,16 @@ test('new group members inherit the group directory, while recent paths require 
   });
   await page.route('**/api/groups/directory-group', route => route.fulfill({ json: { group: state.groups[0], messages: [], deliveries: [] } }));
   await page.goto('/#/groups/directory-group');
-  await page.getByRole('button', { name: '添加成员', exact: true }).first().click();
-  const member = page.getByRole('dialog', { name: '添加群组成员' });
+  await page.getByRole('button', { name: '添加会话', exact: true }).first().click();
+  const member = page.getByRole('dialog', { name: '添加会话' });
+  await member.getByRole('button', { name: '新建 AI 会话', exact: true }).click();
+  // In a project the new session works in the project directory unless told otherwise.
+  await expect(member.getByRole('radio', { name: '项目目录' })).toBeChecked();
+  await expect(member.getByLabel('工作目录', { exact: true })).toHaveCount(0);
+  await member.getByRole('radio', { name: '其他目录' }).check();
   await expect(member.getByLabel('工作目录', { exact: true })).toHaveValue('/projects/group-current');
   await member.getByLabel('工作目录', { exact: true }).fill('/projects/user-edited');
-  await member.getByRole('button', { name: /Codex/ }).click();
-  await expect(member.getByLabel('工作目录', { exact: true })).toHaveValue('/projects/user-edited');
-  await member.getByRole('button', { name: '从已有会话 Fork', exact: true }).click();
-  await member.getByRole('button', { name: '新建会话', exact: true }).click();
+  await member.getByRole('combobox', { name: '后端' }).selectOption({ label: 'Codex' });
   await expect(member.getByLabel('工作目录', { exact: true })).toHaveValue('/projects/user-edited');
   await member.getByRole('button', { name: '取消', exact: true }).click();
 
@@ -712,6 +714,7 @@ test('the "需要你处理" badge counts unread reminders, matching the red badg
       { ...seed, id: 'unseen-waiting', title: '等待且未读', groupId: null, archived: false, pinned: false, running: true, status: 'waiting_approval', unread: 2, lastActivity: '2026-01-02T00:00:00Z' },
       { ...seed, id: 'archived-unseen', title: '垃圾桶中的未读', groupId: null, archived: true, pinned: false, running: false, status: 'error', unread: 1, lastActivity: '2026-01-03T00:00:00Z' },
     ];
+    state.groups = [];
   });
   await page.goto('/');
   const nav = page.getByRole('navigation', { name: '工作空间导航' });
@@ -763,6 +766,7 @@ test('unread favicon works without system badging and restores after reading', a
   await mockWorkspace(page, state => {
     const seed = state.sessions[0];
     state.sessions = [{ ...seed, id: 'favicon-unread', title: '图标通知', groupId: null, archived: false, status: 'waiting_input', unread: 100 }];
+    state.groups = [];
   });
   await page.goto('/');
   await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', /^data:image\/png;base64,/);

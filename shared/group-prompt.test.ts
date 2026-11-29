@@ -1,20 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_GROUP_PROMPT, briefingVersion, buildGroupTask, buildJoinBriefing, groupRules, replyPreview, workspaceRule } from '../shared/group-prompt.ts';
+import { DEFAULT_PROJECT_PROMPT, briefingVersion, buildGroupTask, groupRules, replyPreview, workspaceRule } from '../shared/group-prompt.ts';
 import type { Group } from '../shared/types.ts';
 
 const group: Pick<Group, 'title' | 'goal' | 'prompt' | 'workspace'> = { title: '登录功能', goal: '完成登录', workspace: '/repo' };
 
-test('groupRules fills every placeholder', () => {
+test('groupRules fills every placeholder; project sessions keep their own directories', () => {
   const text = groupRules(group, '实现者', { shared: '/repo', cwd: '/repo' });
-  assert.match(text, /群聊「登录功能」/);
-  assert.match(text, /成员「实现者」/);
-  assert.match(text, /群目标：完成登录/);
-  assert.match(text, /共用工作目录 \/repo/);
+  assert.match(text, /项目「登录功能」/);
+  assert.match(text, /会话「实现者」/);
+  assert.match(text, /项目说明：完成登录/);
+  assert.doesNotMatch(text, /工作区：/, 'no shared-workspace rule for sessions in the project directory');
   assert.doesNotMatch(text, /\{\{(?:group|goal|member|workspace)\}\}/);
 });
 
-test('a custom prompt without {{workspace}} still gets the workspace rule', () => {
+test('a custom prompt without {{workspace}} still gets the worktree rule', () => {
   const text = groupRules({ ...group, prompt: '只做审查。' }, '审查者', { shared: '/repo', cwd: '/wt', branch: 'dili/g/m-1' });
   assert.match(text, /^只做审查。/);
   assert.match(text, /独立的 Git 工作树/);
@@ -22,7 +22,7 @@ test('a custom prompt without {{workspace}} still gets the workspace rule', () =
 });
 
 test('empty goal falls back to the discussion', () => {
-  assert.match(groupRules({ ...group, goal: '  ' }, '成员'), /见群聊讨论/);
+  assert.match(groupRules({ ...group, goal: '  ' }, '成员'), /见项目讨论/);
 });
 
 test('workspaceRule distinguishes shared, separate and worktree members', () => {
@@ -40,28 +40,18 @@ test('briefingVersion changes with settings and workspace', () => {
   assert.equal(base, briefingVersion({ ...group }));
 });
 
-test('buildJoinBriefing lists members and marks recent answers as other work', () => {
-  const text = buildJoinBriefing({
-    group, member: '实现者', workspace: { cwd: '/repo' }, tag: 'T-abc123', greet: true,
-    roster: [{ name: '审查者', backend: 'Claude Code', status: '空闲' }],
-    recent: [{ senderName: '审查者', task: '审查方案', text: '方案可行。' }],
-  });
-  assert.match(text, /【群聊入群说明】任务编号：T-abc123/);
-  assert.match(text, /- 审查者（Claude Code，空闲）/);
-  assert.match(text, /不是给你的任务/);
-  assert.match(text, /打个招呼/);
-});
-
-test('buildGroupTask keeps the task header, quotes and full rules only when required', () => {
+test('buildGroupTask keeps the project header, quotes, and the full rules with history only when required', () => {
   const text = buildGroupTask({
     group, member: '实现者', task: '修登录', tag: 'T-abc123',
     references: [{ senderName: '审查者', text: '先加测试。' }],
-    includeRules: true,
+    includeRules: true, history: [{ senderName: '你（原帖）', text: '登录页改版' }],
   });
-  assert.match(text, /^【群聊任务】任务编号：T-abc123 · 群「登录功能」/);
-  assert.match(text, /## 群说明（已更新）/);
+  assert.match(text, /^【项目】任务编号：T-abc123 · 项目「登录功能」/);
+  assert.match(text, /## 项目说明/);
+  assert.match(text, /## 项目至今的讨论[\s\S]*### 你（原帖）\n登录页改版/);
   assert.match(text, /### 审查者 的回答\n先加测试。/);
-  assert.match(text, /## 你的任务\n\n修登录$/);
+  assert.match(text, /## 项目消息\n\n修登录$/);
+  assert.doesNotMatch(buildGroupTask({ group, member: '实现者', task: 'x', tag: 'T-abc124' }), /项目说明|至今的讨论/);
 });
 
 test('buildGroupTask reminds worktree members on every task', () => {
@@ -82,6 +72,7 @@ test('replyPreview collapses whitespace and clips', () => {
   assert.ok(preview.endsWith('…'));
 });
 
-test('default prompt keeps the workspace placeholder', () => {
-  assert.ok(DEFAULT_GROUP_PROMPT.includes('{{workspace}}'));
+test('default prompt keeps the workspace placeholder and forces no reply format', () => {
+  assert.ok(DEFAULT_PROJECT_PROMPT.includes('{{workspace}}'));
+  assert.doesNotMatch(DEFAULT_PROJECT_PROMPT, /## 结论/);
 });

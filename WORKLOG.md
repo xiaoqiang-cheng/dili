@@ -1,5 +1,142 @@
 # Dili 本地迭代记录
 
+## 2026-11-29：v2 重构蓝图定稿，开 `redesign/projects` 分支
+
+- 与所有者讨论后定稿 `docs/agents/architecture-v2.md`：项目 → 工作树 → 会话一棵树取代会话列表 / 群聊 / 话题；两层不执行的 bot（机器级只路由、项目级协调）；MCP 作为唯一内部总线；diff 行批注回发；项目级分享。群聊与话题整体退役。
+- 对标 T3 Code（`pingdotgg/t3code`）与 Orca（`stablyai/orca`）的接入与交互做法并写入借鉴清单：版本化能力上报、统一状态词汇与字形、按次注入 hook、可编辑启动参数、重启芯片、批量行批注、反馈时长分级、命令面板与键盘焦点、自动收起 / 延后。
+- 三问：1）跨后端中立——bot、MCP、项目树都不含后端分支，能力由适配器上报。2）四个后端——MCP 注入按后端核对，不支持者标 `mcp:false` 并回退读原生记录。3）不是假象——bot 的每个决定是可见卡片，风险动作先提议。
+- 下一步：阶段 0（MCP 服务 + 会话令牌注入 + 路由质量验证脚本），见文档第 10 节。
+
+## 2026-11-30：机器级嘀哩——IM 消息按内容分配到项目
+
+- `Coordinator.route(text, channel)`：机器作用域的一次运行，规则 `machineRules()`，上下文只有项目索引，工具只有 `list_projects`、`route_to_project`（单次只能成功一次）。能确定就路由并回一句说明；拿不准就反问并列候选，不往任何项目发消息；没有 API 返回 `null`。
+- `ImHub`：聊天不再默认绑死一个“该渠道的话题”。未固定的聊天每条消息先过 `route`；`/切换` 固定（`pinned`），`/自动` 取消固定，`/当前` 区分“已固定到 / 最近交给”；没有模型或没有项目时回退到原先“该聊天自己的项目”，IM 不会因此失效。帮助文案同步。
+- 三问：1）路由只看项目索引，无后端分支。2）与后端无关。3）机器级嘀哩不读会话、不派活、不提议，项目内部仍由项目 bot 回答；反问时明确说“没想清楚”。
+- 验证：`server/coordinator.test.ts` 新增 2 项（路由成功 / 反问 / 无模型；hub 的未固定、反问不投递、固定与取消、回退）；`npm test` 全量通过；`tests/topics.spec.ts` 通过。
+- 未做：IM 里的审批提醒仍按“聊天最近交给的项目”推送；多设备同一聊天的固定状态按渠道绑定保存。
+
+## 2026-11-30：回复里的文件改动卡片带 diff 并可批注；批注跟随行移动、已发送可折叠；工作树起点 / 摘要 / 置顶
+
+- `client/ToolDiff.tsx` + `client/synth-diff.ts`：工具卡片里凡是 unified diff（Codex 文件修改、apply_patch）直接按文件渲染 diff；Claude / Pi 的 Edit、Write 调用从 before / after 现场合成 unified diff（行级 LCS，4000 行以上退化为整段替换）。每个文件都可以按行批注，批注与工作区 diff 共用一套，默认目标就是这个会话。
+- `client/useDiffReview.tsx`：从 `WorkspacePreview` 抽出的批注 hook，两处共用。发送后批注标记 `resolvedAt` 保留（折叠为“显示已发送的 N 条”），不再直接清空；可“清除已发送”。
+- `anchorNotes()`：diff 刷新后，记住的行文本若不在原行号上，就在 ±40 行内找同文本的行重新锚定，并标“行已移动 +N”；找不到时留在原行号并标“原行已不在 diff 里”。
+- 工作树：新建时可选起点（任意分支 / 标签 / 提交，默认项目 HEAD；`GET /api/groups/:id/branches` 给候选）；工作树行显示“领先 N · M 处未提交 · 落后 K / 已合并”（按行懒加载，会话状态变化时刷新）；可置顶工作树（本机 localStorage）。
+- 三问：1）diff 识别只看文本形态与通用的工具输入字段名，不按后端分支。2）合成的 diff 只在工具输入自带 before / after 时出现；其它工具保持原样。3）工作树摘要来自 git 状态接口；起点无效时服务端拒绝并说明。
+- 验证：`synth-diff.test.ts` 4 项、`tool-diff.test.ts`、`diff-notes.test.ts` 新增锚定与已解决；浏览器 diff-review / codex-chat / native-chat / conversation / topics / panels / preview-workspace 回归。
+
+## 2026-11-30：统一状态字形、重新启动芯片、能力灰显给原因（对齐清单 2–3，含 4 的一部分）
+
+- `client/session-state.ts`：`sessionGlyph()` 把七种 `SessionStatus` 收敛成六个字形——转圈 = 工作中、琥珀 = 需要你（等待输入 / 审批）、绿 = 已完成（有成功回报且未运行）、红 = 失败、灰 = 空闲、虚线 = 未知；`groupGlyph()` 给工作树 / 项目取最紧急的一个。卡片徽标、项目树、工作树行、项目行、帮助页都用它。
+- 排序：`contactTier` 改为 置顶 → 有红点 → 需要你（无红点的等待 / 审批 / 异常）→ 工作中 → 其余；之前无红点的等待排在工作中之后，异常甚至排到最后。
+- 重新启动芯片：`restartable()`（已停止 / 异常、有原生身份、未归档、非 Fork 待启动）的卡片显示“重新启动”，同目录同原生会话一键恢复；失败原因留在该卡片上（`restartErrors`），不是只闪一次 toast。
+- `client/capability.ts`：`availability(feature, backend, session, demo)` 统一给出“为什么不可用”——未安装、后端不支持 Fork / 图形对话 / Auto / MCP、dsh 不支持图片、需先启动原生会话、演示模式。应用在：卡片与项目树的 Fork 菜单项、视图切换的提示、新建对话框 Auto 选项说明、dsh 图形对话的图片按钮（改为灰显带原因，不再隐藏）、会话信息里新增“Dili 工具”一行（已注入 / 不支持的原因）。
+- 三问：1）字形与能力都由适配器上报的状态 / 能力推出，无后端分支（dsh 不支持图片是适配器现状，写在原因里）。2）不支持的能力灰显并说明，不假装可用。3）“已完成”只在有成功回报时显示；重启结果来自接口返回。
+- 验证：`session-state.test.ts` 3 项、`capability.test.ts` 1 项、`contact-order.test.ts` 更新；浏览器回归 web / topics / group-chat / codex-chat / dsh-chat / web-recovery。
+
+## 2026-11-30：会话行变成联系人卡片；工作树按 Orca 的用法成为项目下的工作单元
+
+- 会话行：30px 头像带未读角标，标题 + 第二行（运行中显示状态徽标与 statusDetail，空闲显示最近一条输入或就绪提示），右侧相对时间与状态点；行高 46px，选中高亮。
+- 工作树（对标 Orca 的 repo → worktree → agents）：项目行的「+」变成菜单——新建会话（项目目录）/ 新建工作树…；新建工作树时可起任务名（分支 `dili/<项目>/<名称>`，与本地分支重名自动 -2，留空用会话名）。工作树行有自己的「+」（新会话进入同一目录、共享分支）与菜单：查看改动（打开该目录的资源管理器 diff）、合并回主目录、清理工作树（整组移入垃圾桶、目录删除、分支保留；有会话在运行则灰显并说明）。
+- 服务端：`server/worktree-placement.ts`（`worktreeBranch`、`worktreeContaining`）；`placement: 'directory'` 且目录落在同项目某工作树内就继承其 `worktree` 记录；`worktree/remove` 对整个工作树生效。
+- 三问：1）与后端无关。2）Git 操作走既有 `worktrees.ts`，非 Git 项目没有工作树入口（演示模式同样拒绝）。3）工作树状态点来自其中会话的真实状态；合并 / 清理结果来自接口返回。
+- 未做：Orca 的 start-from ref（现在固定从项目目录 HEAD 起）、工作树置顶、工作树级 diff 汇总（现在打开的是资源管理器）。
+- 验证：`server/worktree-placement.test.ts` 3 项；`tests/topics.spec.ts`、`group-chat.spec.ts` 回归；截图 `artifacts/tree-cards.png`、`tree-add-menu.png`。
+
+## 2026-11-30：选中的项目也能折叠、项目行可改名、项目内新建会话可选工作树
+
+- 折叠：之前 `closed` 条件里带 `!active`，选中的项目永远展开，点箭头没反应；现在只有搜索时强制展开。
+- 项目行悬停多一个“编辑项目”（名称、目录、项目嘀哩），与项目对话头部的设置按钮是同一个对话框。
+- 从项目新建会话时，对话框给出工作位置：项目目录（默认）/ 新工作树（独立分支）/ 其他目录；前两种不再要求填目录。之前这个选择只在“新建项目 / 添加会话”对话框里有，从树上新建走的是通用对话框，拿不到工作树。
+- 项目树里只要会话在工作树上就显示分支名，不再要求“至少两组”才显示。
+- worktree 现状（如实）：工作树 = 项目仓库上的独立分支与目录，由 Dili 创建、按会话归属；项目对话右栏里每个工作树会话有“合并回主目录 / 删除工作树”。还没有：项目 bot 提议并创建工作树（蓝图 `create_worktree` 提议）、项目级按工作树看 diff、多个会话共用一个工作树。
+- 验证：`tests/topics.spec.ts` 树操作用例扩展（工作位置单选、编辑项目、选中后折叠）；项目板、项目对话、工作台套件回归。
+
+## 2026-11-30：项目树上的会话操作、新建入口、路径收进提示、缩进修正
+
+- 会话行右侧“…”菜单：改名、Fork（无原生记录时灰显并说明）、移出项目（未归项目行没有这一项）、移入垃圾桶；与会话卡片同一套动作。
+- 项目行悬停有“新建会话”，会话列表末尾也有一行淡色的“＋ 新建会话”（触屏可见）；新建对话框以项目目录为默认工作目录。
+- 项目行不再打印目录路径：完整路径在行的提示里；未设目录的项目在名字后给橙色“未设目录”。项目对话头部只显示目录名，悬停见全路径，点一下复制。
+- 缩进：`.topic-channel-members` 没有清掉 `<ul>` 的默认 40px 内边距，这才是“缩进太多”的根因；现在会话头像在项目头像右侧 8px。
+- 三问：纯界面；`PATCH /api/sessions/:id { groupId: null }` 是既有接口。
+- 验证：`tests/topics.spec.ts` 新增行菜单 / 新建会话用例；项目板套件回归；截图 `artifacts/tree-after2.png`、`tree-menu.png`、`project-header.png`。
+
+## 2026-11-30：工具调用折叠与步骤分组（agent 界面对齐 Orca / T3 第 1 项）
+
+- `client/chat-fold.ts`：图形对话与原生记录里连续的工具 / 命令 / 文件改动项合成一组“N 个步骤”；三档显示——全部、隐藏已完成（只留执行中与失败，折叠数可点开）、只看回复（每组一枚“已折叠 N 个”芯片）。偏好存 `dili.chat.tools`，两种视图共用；工具栏溢出菜单里一键循环。
+- `client/StepGroup.tsx` 同时服务 `AgentChatPane`（`<div>`）与 `ConversationPane`（`<li>`）；折叠只是显示，点开即还原，不丢内容。
+- 对齐清单写进 `architecture-v2.md` §7.1，按价值排序，后续逐项推进。
+- 三问：纯客户端分组，无后端分支；四个后端的工具项都走同一分类（进行中 / 完成 / 失败）；折叠数与状态来自原生项的状态字段。
+- 验证：`client/chat-fold.test.ts` 3 项；`tests/codex-chat.spec.ts`、`native-chat.spec.ts`、`conversation.spec.ts` 浏览器回归。
+
+## 2026-11-30：项目行就是联系人、缩进收紧、已归档项目并入垃圾桶
+
+- 项目行不再带一条“嘀哩”子行：项目本身就是那个联系人，行首是它的嘀哩头像（所借 agent 的头像加“嘀”角标；未配置时是嘀哩自己的标记），点行进入项目对话。
+- 会话行缩进从 22px 收到 10px，工作树标题 14px，目录行对齐到项目名。
+- 项目列表底部的“已归档 N”入口删除；已归档项目显示在「垃圾桶」顶部（`ArchivedProjects`），与已归档会话同处，可恢复、可点开看历史；垃圾桶角标计入项目数。
+- 三问：纯界面，不改契约。
+- 验证：`tests/topics.spec.ts`、`tests/group-chat.spec.ts`（归档用例改走垃圾桶）23 项通过；截图 `artifacts/tree-after.png`、`artifacts/archive-after.png`。
+
+## 2026-11-30：分享视图与错误文案里残留的“群聊 / 群组”改为“项目”
+
+- `share.groupTitle` → 共享项目、只读说明、项目编辑提示；`GroupShareApp` 加载文案；项目动态区域的 aria-label、加载 / 重试 / 替换草稿对话框标题；活动类型“群组”→“项目”。
+- 服务端错误文案同步（`项目不存在`、`请先从垃圾桶恢复项目`、`只能授权当前项目内的会话` 等），IM 相关的“微信群聊 / 飞书群组”保留，因为那是渠道本身的词。
+- 三问：纯文案，不改契约；`tests/web.spec.ts`、`tests/group-chat.spec.ts` 的文本断言同步更新。
+- 未做：蓝图 2.5 的项目级分享（独立令牌、范围含工作树 diff、访客消息待处理）仍未排期，目前项目分享沿用原群聊分享链路。
+
+## 2026-11-30：嘀哩的默认 API 来源与模型可在设置里选，项目可单独改
+
+- `server/coordinator-config.ts`：默认 = 设置里保存的来源（否则第一个有 Key 的受管 provider）+ 保存的模型（否则 dsh 用 `deepseek-v4-flash`、Pi 用它自己配置的模型；`SESSIONDECK_COORDINATOR_MODEL` 仍强制覆盖）。项目 `Group.bot { source?, model? }` 覆盖来源与模型；**显式选了没有 Key 的来源就解析为 null**，项目显示“未配置”，不悄悄换到别的 provider。
+- `GET/PATCH /api/coordinator`（owner）：读写默认设置；返回里只有来源与模型，没有 Key。`POST/PATCH /api/groups` 接受 `bot`（`null` 清除）。
+- `AppState.coordinator` 增加 `sources[]`（每个可用来源与其默认模型），客户端用 `shared/coordinator-model.ts` 的 `projectCoordinator()` 解析每个项目实际用的嘀哩：项目栏、项目对话里的头像与模型名按项目显示。
+- 设置「连接与能力」新增「嘀哩使用的模型」卡片；新建 / 编辑项目对话框新增「项目嘀哩」来源 + 模型。
+- 三问：1）来源只有受管 provider（dsh / Pi），因为只有它们的 Key 是 Dili 自己写入、能读到的；Claude / Codex 的登录态不能借用，候选里不列。2）与会话后端无关。3）头像与模型名来自服务端解析结果，设置卡片显示“当前：来源 · 模型”，无 Key 时显示未配置。
+- 验证：`server/coordinator-config.test.ts` 4 项、`shared/coordinator-model.test.ts` 2 项；相关单测 51 项通过；`tests/topics.spec.ts` 浏览器回归。
+
+## 2026-11-30：diff 行批注一次性回发到会话（蓝图 2.4）
+
+- `client/diff-notes.ts`：批注 `{ path, side: old|new, line, code, text }` 按工作区存在本标签页的 `sessionStorage`（上限 50 条）；`composeReviewMessage()` 把所有批注按文件分组、按行号排序，带 `文件:行号` 与那一行的引用，合成一条 Markdown 消息；`reviewTargets()` 先列同目录的会话，再列同项目，再列其它运行中的。
+- `DiffView` 并排 / 内联两种模式的行号格悬停出现 `+`（触屏常显），批注以行的形式紧跟在那一行下方，可编辑、删除，`Ctrl/⌘+Enter` 保存。
+- `WorkspacePreview` 的 diff 区底部出现发送栏：批注数、目标会话下拉、发送、清空。目标在项目里时走既有的项目任务通道（`POST /api/groups/:id/messages`，`kind:'task'`，`deliverNow`），批注同时留在项目时间线；目标不在任何项目时复制到剪贴板并跳到该会话，不假装已送达。
+- 三问：1）纯客户端 + 既有项目投递通道，无后端分支。2）投递按后端能力走既有 `deliverNow`，不支持图形对话的后端仍是“已填入待提交”；Scratch 会话只给剪贴板路径。3）发送结果来自投递接口的返回与提示，批注只在成功后清空。
+- 验证：`client/diff-notes.test.ts` 2 项；`tests/diff-review.spec.ts` 覆盖加批注、切模式、刷新保留、删除、发送后项目消息正文与清空。
+- 未做：批注不随后续改动的行移动（刷新 diff 后按原行号显示）；没有“已解决”折叠；项目级分享与默认 bot 模型设置仍在队列里。
+
+## 2026-11-30：项目置顶、嘀哩戴上它所用 agent 的头像、项目栏整理
+
+- 左栏顺序改为「项目 → 会话列表 → 待处理 → 运行中 → 活动 → 垃圾桶」，会话列表保留。
+- `AppState.coordinator { backend, model }`：嘀哩借用谁的 API（dsh 或 Pi）就显示谁的头像，右下角加一个“嘀”角标；没有配置 API 时显示嘀哩自己的标记并注明“未配置模型”。值由 `StatePublisher.setCoordinator` 维护，启动、保存后端 API 配置、刷新后端时重算，只有实际变化才产生补丁（`server/state.test.ts`）。时间线里的嘀哩消息、右侧会话栏顶部、项目树每个项目下的第一行都用同一个 `CoordinatorAvatar`。
+- 项目栏：行高与缩进统一（项目 30px / 会话 26px / 缩进 20px），项目名用正文色加粗，目录行缩进对齐到名称，未设目录的项目用橙色 `#` 与橙色“未设目录”提示，项目之间细分隔线，未归项目区更紧凑。
+- 嘀哩工具说明、系统规则、IM 指令与提示文案从“话题 / 参与者”改为“项目 / 会话”；IM 仍接受旧的 `/话题`、`/新话题`。
+- 三问：1）`coordinator.backend` 只取自已配置 API 的来源，不含后端分支。2）四个后端同样处理，未配置时如实显示。3）头像反映真实使用的 API 来源，不是装饰。
+- 验证：`npm test` 549 项，548 通过、4 跳过、1 失败（`dsh timeout also retires a stubborn process`，与浏览器套件并行时超时，单独重跑两次均通过，与本次改动无关）；浏览器回归 `topics / group-chat / web` 47 项通过；演示实例截图 `artifacts/projects/desktop-board-3.png`。
+
+## 2026-11-30：群聊退役，项目成为唯一的协作容器
+
+- 所有者决定群聊不做前向兼容。数据层：每个群组都是项目（`Group.kind = 'topic'`），`Store` 打开时把旧行原地升级；`addGroup` 不再接受别的类型。入群说明（`addJoinBriefing` / `buildJoinBriefing`）、群 prompt、`【群聊任务】` 头部全部删除，只剩项目 prompt（`DEFAULT_PROJECT_PROMPT`）和 `【项目】` 任务头；项目目录里的会话不再收到“共用工作目录”的规则，只有独立工作树才有工作区提示；迟到的会话第一次收到任务时附带项目说明与最近回答。
+- 客户端：删除 `GroupCard`、`group-attention`、`group:` 路由（旧 `#/groups/<id>` 链接直接打开同一条记录的项目页）、群聊创建 / 添加成员 / 群设置对话框；`GroupChat` 只剩项目一种形态（取消 `variant`），不 @ 的消息一律交给嘀哩，不再默认发给上一个回复者；原来折叠成“发布了项目”一行的首条消息恢复为普通消息；消息操作栏改为行内显示，`转交为任务` 对所有消息可用；已取消的投递保持展开；桌面也保留「项目会话」弹层（私聊、目录权限）；一个光秃的 `@` 只列项目内会话，输入名字后才补上可分叉加入的其他会话。项目板里“未归项目”的归入菜单改为点击后才渲染，避免长列表里每行一个全量下拉。
+- 测试：删掉所有群聊语义的用例，改写为项目语义（`tests/group-chat.spec.ts` 保留文件名，内容按项目板与时间线重写）；`claude-chat-protocol.cjs` fixture 按 `【项目】` 回复。全量 `npm test` 548 项通过（0 失败，4 跳过）；浏览器回归 `topics / group-chat / web / web-recovery` 62 项、`web-review / group-sharing / voice / conversation` 全部通过；原子构建通过。
+- 三问：1）跨后端中立——改动都在共享的 Group / Session 语义与界面。2）四个后端同样处理。3）会话状态点与投递状态仍来自原有字段，没有新推断。
+- 已知不足：机器级 Dili bot、diff 批注回发、项目级分享（现用群分享机制）仍未做；`GroupShareApp` 与 IM hub 里的“群聊 / 话题”字样待统一。
+
+## 2026-11-29：最小可用的项目板——话题升级为“目录即项目”
+
+- 决定不先做路由质量脚本，改为先把 MVP 交到所有者手上，在使用中迭代。为了最快可用，**项目复用话题的全部机制**（`Group.kind = 'topic'` + `workspace` = 项目目录）：时间线、投递、回复回流、嘀哩协调、IM 路由全部沿用，只改外观与归属规则。
+- 服务端：`POST /api/groups` 带 `workspace` 的话题创建后，`store.attachSessionsUnder()` 把目录下尚未归入任何群组、未归档的会话归入；`PATCH /api/groups/:id` 改目录同样归入。`PATCH /api/sessions/:id { groupId }` 现在允许归入项目（只能是 topic、未归档、会话不属于其他群组）。
+- 客户端：左栏「话题」改为「项目」，`TopicList` 改成树：项目行（名称、目录末两级、会话数、工作中 / 需要你 / 未读）→ 按工作树分支分组（只有一组时不显示分支头）→ 会话行（状态点：工作中 / 等你 / 失败 / 已回报完成）。底部「未归项目」列出无归属会话，下拉即可归入。新建项目对话框必须选目录，可顺带分叉现有会话或新建 AI 会话，新会话可选“项目目录 / 新工作树 / 其他目录”。项目页头部显示目录；会话栏显示 `Session.report`。创建菜单去掉「发起群聊」（旧群聊仍可打开，待退役）。
+- 三问：1）归属与树只用共享的 Group / Session 字段。2）四个后端同样处理；工作树放置在演示模式禁用。3）会话状态点来自现有 `status / unread / report`，没有新推断。
+- 验证：`npm run check` 通过；相关单测 41 项通过；原子构建通过；`tests/topics.spec.ts` 改为项目树 + 归入 + 时间线用例（待本机 Chromium 跑）。
+- 已知不足：旧的无目录话题显示为“未设目录”，编辑时可补目录；群聊入口未删除；Dili bot（机器级）与 diff 批注还没做。
+
+## 2026-11-29：阶段 0 第一刀——Dili 自带 MCP 服务，Claude 会话按次注入令牌
+
+- 新增 `server/mcp.ts`：`POST /mcp` 实现 Streamable HTTP 的 JSON-RPC（initialize / ping / tools/list / tools/call，通知返回 202，不提供 GET 事件流）。工具四个：`dili_whoami`、`dili_list_sessions`、`dili_read_session`（按编号倒序分页，默认 30 条，单条截断 2000 字）、`dili_report_done`（结构化完成回报，落到 `Session.report`）。会话之间只读互看，不能互发消息，不能执行。
+- 令牌：`McpTokens` 只存内存，按会话发放；有效性 = 该会话当前 `launchId` 仍是发放时的那个，所以所有结束 launch 的路径（停止、退出、重启）自动使令牌失效，不另记一份；12 小时空闲过期；必须带 `Bearer` 方案。`/mcp` 在远程监听上一律 403。
+- 注入：Claude 启动（终端与图形）追加 `--mcp-config`，只声明 `dili` 这一个 http 服务，带 Authorization 头；不加 `--strict-mcp-config`，用户自己的 MCP 不受影响。能力位 `capabilities.mcp` 由 `--help` 是否含 `--mcp-config` 探测得出。
+- “同一项目”在阶段 0 的替身：同一群 / 话题，或同一工作目录（容忍尾部斜杠）；阶段 1 换成 `projectId`。
+- 三问：1）工具与令牌不含后端分支，注入由能力位决定。2）Codex 走共享 app-server，无法按会话发令牌，暂不注入并在蓝图中记录原因；dsh / Pi 待核对。3）`report` 来自 agent 自己的调用，不从输出推断；界面尚未显示它（阶段 1 的卡片一起做）。
+- Claude 会把 Dili 的工具当作需要授权的 MCP 工具；`--print` 模式下无人可答就直接放弃调用。启动时随 `--mcp-config` 一起传 `--allowedTools mcp__dili__<tool>,…`（四个工具都是只读或回报，预先放行不扩大权限）。`--allowedTools` 是可变参数，Dili 的 Claude 启动没有位置参数，不受影响。
+- 验证：`npm run check` 通过；`npm test` 552 项 / 548 通过 / 4 跳过 / 0 失败；`server/mcp.test.ts` 4 项覆盖握手、作用域、分页、回报、错误码、令牌随 launch 失效与空闲过期、Claude 配置形状。真实联调：`artifacts/mcp-smoke.mts`（未入库）起一个内存 Dili 存储和 `/mcp`，用本机 `claude --print` 启动，Claude 依次发 `server/discover`（未实现，返回 -32601 后它照常继续）、`initialize`、`notifications/initialized`、`tools/list`、`tools/call dili_whoami`，带 Bearer 头，答出同目录会话的名称。未在正式 Dili 实例里联调。
+
 ## 2026-11-24：界面统一使用“会话 / 会话列表”
 
 - 主导航与页面标题从“联系人 / 会话联系人”改为“会话列表”；单项对象统一说“会话”，包括搜索、排序、新建、Fork、来源、名称、返回列表和机器入口。

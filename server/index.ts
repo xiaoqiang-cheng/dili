@@ -55,14 +55,17 @@ import { relocateStoredWorkspaces } from './workspace-migration.ts';
 import { CodexBridge } from './codex.ts';
 import { ClaudeChatBridge, probeClaudeModels } from './claude-chat.ts';
 import { TopicMirror } from './topic-mirror.ts';
-import { COORDINATOR_MODEL, Coordinator } from './coordinator.ts';
+import { CLAUDE_ALLOWED_TOOLS, McpTokens, claudeMcpConfig, createMcpHandler } from './mcp.ts';
+import { Coordinator } from './coordinator.ts';
+import { worktreeBranch, worktreeContaining } from './worktree-placement.ts';
+import { CoordinatorConfig, parseCoordinatorSettings } from './coordinator-config.ts';
 import { ImHub, type ImBinding } from './im/hub.ts';
 import { FeishuChannel, type FeishuCredentials } from './im/feishu.ts';
 import { WeixinChannel, type WeixinAccount } from './im/weixin.ts';
 import type { ImChannelState, ImStatus } from '../shared/im.ts';
 import { forkTitle } from '../shared/topic-names.ts';
 import { GroupReplies } from './group-replies.ts';
-import { createWorktree, mergeWorktree, removeWorktree, worktreeStatus } from './worktrees.ts';
+import { createWorktree, git, localBranches, mergeWorktree, removeWorktree, repositoryOf, worktreeStatus } from './worktrees.ts';
 import { sameDirectory } from './paths.ts';
 import { DeliveryNotAcceptedError, sendDelivery } from './delivery.ts';
 import { StatePublisher } from './state.ts';
@@ -74,7 +77,7 @@ import { ChatSubmissions } from './chat-submissions.ts';
 import { registerAgentChat } from './chat-api.ts';
 import { createAgentChatAdapters } from './agents/chat.ts';
 import { MAX_TERMINAL_IMAGE_BYTES, TERMINAL_IMAGE_TYPES, type TerminalImageType } from '../shared/terminal-images.ts';
-import type { Backend, BackendInfo, GroupDirectoryResult, MemberWorktree, NativeSettings, Session, AppState, SessionStatus, ConversationTranscript, DiscoveredSession, GroupMessage, ImChannelKind } from '../shared/types.ts';
+import type { Backend, BackendInfo, CoordinatorSettings, GroupDirectoryResult, MemberWorktree, NativeSettings, Session, AppState, SessionStatus, ConversationTranscript, DiscoveredSession, GroupMessage, ImChannelKind } from '../shared/types.ts';
 import { normalizeClaudePermission } from '../shared/permissions.ts';
 
 const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -225,10 +228,18 @@ const groupReplies = new GroupReplies({
 });
 // Dili's own topic coordinator (嘀哩). It reuses the API the user configured
 // for dsh/Pi and has topic tools only: no shell, no files.
+// Which managed API 嘀哩 borrows (default + per-project override): see coordinator-config.ts.
+const coordinatorSettings = (): CoordinatorSettings => auth.setting<CoordinatorSettings>('coordinator') ?? {};
+const coordinatorConfig = new CoordinatorConfig({
+  settings: coordinatorSettings,
+  managedApi: only => demo ? Promise.resolve(null) : agentSetup.managedApi(only),
+  managedSources: () => demo ? Promise.resolve([]) : agentSetup.managedSources(),
+  projectBot: groupId => store.group(groupId)?.bot,
+  ...(process.env.SESSIONDECK_COORDINATOR_MODEL?.trim() ? { envModel: process.env.SESSIONDECK_COORDINATOR_MODEL.trim() } : {}),
+});
 const coordinator = new Coordinator({
   store,
-  api: async () => demo ? null : agentSetup.managedApi(),
-  ...(process.env.SESSIONDECK_COORDINATOR_MODEL?.trim() ? { model: process.env.SESSIONDECK_COORDINATOR_MODEL.trim() } : {}),
+  api: groupId => coordinatorConfig.api(groupId),
   backends: () => backends,
   defaultCwd: () => process.cwd(),
   readTranscript: item => conversations.readLatest(item),
@@ -285,10 +296,27 @@ const expectedNativeIds = new Map<string, string>();
 // Native hooks and async observations from a previous launch must never attach
 // to a new run of the same contact, even when the native session ID is unchanged.
 const launchIds = new Map<string, string>();
+// Dili's MCP tokens die with the launch they were issued for (docs/agents/architecture-v2.md §5).
+const mcpTokens = new McpTokens((sessionId, launchId) => launchIds.get(sessionId) === launchId);
 let closing = false;
 let backends: BackendInfo[] = demo ? demoBackends : await getBackendInfo();
 if (demo) seedDemo(store, process.cwd());
-const publisher = new StatePublisher(store, { instanceId, backends, defaultCwd: process.cwd(), demo });
+const publisher = new StatePublisher(store, { instanceId, backends, defaultCwd: process.cwd(), demo, coordinator: null });
+/** 嘀哩 borrows dsh's or Pi's API; the page shows that agent's avatar. Re-read
+ * whenever a backend's API config can have changed. */
+async function refreshCoordinatorInfo() {
+  if (demo) return;
+  publisher.setCoordinator(await coordinatorConfig.info());
+  scheduleBroadcast();
+}
+const botPatch = (value: unknown) => parseCoordinatorSettings(value, fail);
+app.get('/api/coordinator', async (_req, res) => res.json({ settings: coordinatorSettings(), coordinator: await coordinatorConfig.info() }));
+app.patch('/api/coordinator', async (req, res) => {
+  const next = botPatch(req.body) ?? {};
+  auth.setSetting('coordinator', next);
+  await refreshCoordinatorInfo();
+  res.json({ settings: next, coordinator: await coordinatorConfig.info() });
+});
 const replay = new SseReplayBuffer();
 
 function state(): AppState {
@@ -386,8 +414,8 @@ function updatePreview(item: Session, transcript: ConversationTranscript, persis
 }
 function groupId(value: unknown): string | null {
   if (value === undefined || value === null || value === '') return null;
-  const id = text(value, '群组 ID');
-  if (!store.group(id)) fail('群组不存在', 404);
+  const id = text(value, '项目 ID');
+  if (!store.group(id)) fail('项目不存在', 404);
   return id;
 }
 function info(id: Backend) { return backends.find(b => b.id === id)!; }
@@ -555,6 +583,19 @@ const jsonBody = express.json({ limit: '128kb' });
 // A proxied web app owns its own request body. Parsing it here would consume the
 // stream before /web-proxy can pipe it to the local service.
 app.use((req, res, next) => req.path.startsWith('/web-proxy') ? next() : jsonBody(req, res, next));
+// Agents reach Dili's own tools here with a per-launch bearer token; browsers
+// never do, so it is local-only and outside the cookie/CSRF path.
+app.all('/mcp', (_req, res, next) => {
+  if (res.locals.remote) return res.status(403).json({ error: 'MCP 只在运行 Dili 的电脑上可用' });
+  next();
+}, createMcpHandler({
+  tokens: mcpTokens,
+  sessions: () => store.sessions(),
+  session: id => store.session(id),
+  read: item => conversations.read(item),
+  report: (id, report) => { if (!store.session(id)) return; store.updateSession(id, { report }); store.activity(id, 'report', `回报任务${report.outcome === 'succeeded' ? '完成' : '未能完成'}：${report.summary.slice(0, 80)}`); scheduleBroadcast(); },
+  version: appVersion,
+}));
 // Login and share redemption run before a device exists; the remote listener
 // already requires a matching Origin for them, and SameSite blocks the cookie.
 const preAuth = new Set(['/api/auth/login', '/api/auth/redeem', '/api/auth/logout']);
@@ -755,12 +796,12 @@ app.post('/api/sessions/:id/shares', (req, res) => {
 });
 app.get('/api/groups/:id/shares', (req, res) => {
   const id = String(req.params.id);
-  if (!store.group(id)) fail('群聊不存在', 404);
+  if (!store.group(id)) fail('项目不存在', 404);
   res.json(auth.shares(undefined, id));
 });
 app.post('/api/groups/:id/shares', (req, res) => {
   const id = String(req.params.id);
-  if (!store.group(id)) fail('群聊不存在', 404);
+  if (!store.group(id)) fail('项目不存在', 404);
   const mode = req.body.mode as ShareMode;
   if (mode !== 'read' && mode !== 'write' && mode !== 'full') fail('分享权限无效');
   const ttl = req.body.ttlDays === null ? null : Number(req.body.ttlDays);
@@ -1032,7 +1073,7 @@ app.get('/api/events', (req, res) => {
 });
 
 app.get('/api/voice', (_req, res) => res.json(voiceEngine.status()));
-app.get('/api/groups/:id/voice', (req, res) => { if (!store.group(String(req.params.id))) fail('群聊不存在', 404); res.json(voiceEngine.status()); });
+app.get('/api/groups/:id/voice', (req, res) => { if (!store.group(String(req.params.id))) fail('项目不存在', 404); res.json(voiceEngine.status()); });
 app.get('/api/sessions/:id/voice', (req, res) => { session(String(req.params.id)); res.json(voiceEngine.status()); });
 app.post('/api/voice', (req, res) => {
   if (demo) fail('演示模式不修改语音设置', 409);
@@ -1062,7 +1103,9 @@ app.get('/api/setup/agents', async (_req, res) => {
 });
 app.post('/api/setup/agents/:id/config', async (req, res) => {
   if (demo) fail('演示模式不修改原生配置', 409);
-  res.json(await agentSetup.save(backend(req.params.id), req.body));
+  const saved = await agentSetup.save(backend(req.params.id), req.body);
+  void refreshCoordinatorInfo();
+  res.json(saved);
 });
 app.post('/api/setup/agents/:id/terminal', async (req, res) => {
   if (demo) fail('演示模式不安装或登录真实 Agent', 409);
@@ -1081,7 +1124,7 @@ app.post('/api/setup/startup', async (req, res) => {
   res.json(await startupService.change(req.body.enabled));
 });
 
-app.post('/api/backends/refresh', async (_req, res) => { backends = demo ? demoBackends : await getBackendInfo(); publisher.setBackends(backends); broadcast(); res.json(backends); });
+app.post('/api/backends/refresh', async (_req, res) => { backends = demo ? demoBackends : await getBackendInfo(); publisher.setBackends(backends); broadcast(); void refreshCoordinatorInfo(); res.json(backends); });
 app.get('/api/discover', async (req, res) => {
   const filter = req.query.backend ? backend(req.query.backend) : undefined;
   const existing = new Set(publisher.sessions().filter(s => !s.forkPending).map(s => `${s.backend}:${s.nativeSessionId}`));
@@ -1119,32 +1162,32 @@ function claudeSettingsInput(value: unknown): NativeSettings | undefined {
   if (!(info('claude').capabilities.permissionModes ?? []).includes(mode)) fail('当前 Claude CLI 不支持该权限模式，请重新检测后端');
   return { permission: mode };
 }
-/** A new member reads the group rules once and (by default) greets the group.
- * Delivery failures leave the briefing pending in the group; joining still succeeds. */
-async function briefNewMember(member: Session, value: unknown) {
-  if (value === false || value === 'none') return;
-  const delivery = store.addJoinBriefing(member.groupId!, member.id, value !== 'silent');
-  broadcast();
-  if (demo) return;
-  await deliverNow(delivery.id, { autoStart: true }).catch(() => {});
-}
 /** Where a new or forked group member works: the group workspace, a directory
  * the user picked (or the fork source's), or an isolated worktree of the group repository. */
-async function memberPlacement(targetGroup: string | null, value: unknown, member: string, chosen?: string): Promise<{ cwd: string; worktree?: MemberWorktree }> {
+async function memberPlacement(targetGroup: string | null, value: unknown, member: string, chosen?: string, worktreeName?: unknown, worktreeFrom?: unknown): Promise<{ cwd: string; worktree?: MemberWorktree }> {
   const placement = value ?? (targetGroup && !chosen ? 'group' : 'directory');
   if (!['group', 'directory', 'worktree'].includes(String(placement))) fail('成员工作位置无效');
   const group = targetGroup ? store.group(targetGroup) : undefined;
   if (placement === 'directory') {
     const cwd = chosen ?? fail('请选择工作目录');
+    // A directory inside a sibling's worktree joins that worktree (Orca: several
+    // sessions in one worktree); the worktree is one unit of work, not one session.
+    const shared = group ? worktreeContaining(cwd, store.sessions().filter(item => item.groupId === group.id && !item.archived)) : undefined;
+    if (shared) return { cwd, worktree: shared };
     // A group's first member defines the shared workspace when none was chosen.
     if (group && !group.workspace) store.updateGroup(group.id, { workspace: cwd });
     return { cwd };
   }
-  if (!group) fail('只有群聊成员可以使用群工作区');
+  if (!group) fail('只有项目会话可以使用项目工作区');
   const workspace = group!.workspace ? directory(group!.workspace) : chosen ?? fail('请先在群设置中选择群工作区');
   if (placement === 'group') return { cwd: workspace };
   if (demo) fail('演示模式不创建 Git 工作树');
-  return createWorktree({ dataDir, workspace, group: group!.title, member, id: randomUUID() });
+  if (worktreeName !== undefined && worktreeName !== null && (typeof worktreeName !== 'string' || worktreeName.length > 80)) fail('工作树名称无效');
+  const id = randomUUID();
+  const repo = await repositoryOf(workspace);
+  const taken = repo ? await localBranches(repo.root) : [];
+  if (worktreeFrom !== undefined && worktreeFrom !== null && (typeof worktreeFrom !== 'string' || worktreeFrom.length > 200)) fail('起点引用无效');
+  return createWorktree({ dataDir, workspace, group: group!.title, member, id, branch: worktreeBranch(group!.title, typeof worktreeName === 'string' ? worktreeName : undefined, member, id, taken), ...(typeof worktreeFrom === 'string' && worktreeFrom.trim() ? { from: worktreeFrom } : {}) });
 }
 app.post('/api/sessions', async (req, res) => { res.status(201).json(await createContact(req.body)); });
 /** Creates a contact (optionally a group or topic member) from a request body. */
@@ -1154,12 +1197,11 @@ async function createContact(body: Record<string, unknown>): Promise<Session> {
   const nativeSettings = id === 'claude' ? claudeSettingsInput(req.body.nativeSettings) : undefined;
   const targetGroup = groupId(req.body.groupId);
   const title = text(req.body.title, '名称');
-  const placed = await memberPlacement(targetGroup, req.body.placement, title, req.body.cwd ? directory(req.body.cwd) : undefined);
+  const placed = await memberPlacement(targetGroup, req.body.placement, title, req.body.cwd ? directory(req.body.cwd) : undefined, req.body.worktreeName, req.body.worktreeFrom);
   const wantedMode = executionMode(req.body.executionMode);
   if (id === 'dsh' && wantedMode === 'auto') fail('DeepSeek Harness 没有原生 Auto 权限预设，请使用原生默认权限');
   const item = store.addSession({ backend: id, title, cwd: placed.cwd, ...(placed.worktree ? { worktree: placed.worktree } : {}), groupId: targetGroup, executionMode: wantedMode, ...(nativeSettings ? { nativeSettings } : {}) });
   store.activity(item.id, 'create', `创建了 ${item.title}`); broadcast();
-  if (item.groupId) await briefNewMember(item, req.body.briefing);
   return session(item.id);
 }
 app.patch('/api/sessions/:id', async (req, res) => {
@@ -1171,7 +1213,18 @@ app.patch('/api/sessions/:id', async (req, res) => {
     patch[key] = req.body[key];
   }
   // Leaving a group keeps the contact and its private session; only membership ends.
-  if ('groupId' in req.body) { if (req.body.groupId !== null) fail('只支持移出群聊'); patch.groupId = null; }
+  // Leaving keeps the contact; moving in is allowed only into a project (topic),
+  // where membership carries no shared-workspace rules to brief.
+  if ('groupId' in req.body) {
+    if (req.body.groupId === null) patch.groupId = null;
+    else {
+      const target = store.group(text(req.body.groupId, '项目'));
+      if (!target) fail('项目不存在', 404);
+      if (target.archived) fail('请先恢复归档的项目', 409);
+      if (item.groupId && item.groupId !== target.id) fail('会话已属于其他项目，请先移出', 409);
+      patch.groupId = target.id;
+    }
+  }
   if ('status' in req.body) {
     const choice = req.body.status as SessionStatus;
     if (!['idle', 'waiting_input', 'waiting_approval', 'unknown'].includes(choice)) fail('不支持的手动状态');
@@ -1288,7 +1341,6 @@ async function forkContact(parentId: string, body: Record<string, unknown>): Pro
   } catch (error) { if (placed.worktree) await removeWorktree(placed.worktree).catch(() => {}); throw error; }
   if (placed.worktree) child = store.updateSession(child.id, { worktree: placed.worktree });
   store.activity(child.id, 'fork', `从 ${parent.title} 分叉为 ${child.title}`); broadcast();
-  if (child.groupId) await briefNewMember(child, req.body.briefing);
   return session(child.id);
 }
 
@@ -1508,6 +1560,10 @@ async function startSession(id: string, body: { mode?: unknown; restart?: unknow
       if (!demo && item.backend === 'pi') {
         status(item.id, { nativeSessionId: command.nativeSessionId, forkPending: false });
       }
+      if (!demo && item.backend === 'claude' && info('claude').capabilities.mcp) {
+        // Dili's own tools, scoped to this launch; the user's MCP servers stay.
+        command.args.push('--mcp-config', claudeMcpConfig(`http://127.0.0.1:${port}/mcp`, mcpTokens.issue({ kind: 'session', sessionId: item.id, launchId })), '--allowedTools', CLAUDE_ALLOWED_TOOLS);
+      }
       if (!demo && item.backend === 'claude') {
         // Persist the preallocated identity before the first hook/history write.
         // Reopening an empty TUI or fork must reuse its original launch shape.
@@ -1624,48 +1680,59 @@ app.post('/api/sessions/:id/worktree/merge', async (req, res) => {
 /** Finishing a worktree member: archive it and remove the directory; the branch stays. */
 app.post('/api/sessions/:id/worktree/remove', async (req, res) => {
   const { item, worktree } = memberWorktree(String(req.params.id));
-  if (item.running || starting.has(item.id)) fail('请先停止这个成员，再清理工作树');
+  // Every session in this worktree goes with it: the directory is shared.
+  const occupants = store.sessions().filter(other => !other.archived && other.worktree?.path === worktree.path);
+  const busy = occupants.find(other => other.running || starting.has(other.id));
+  if (busy) fail(busy.id === item.id ? '请先停止这个成员，再清理工作树' : `请先停止 ${busy.title}，它也在这个工作树里工作`);
   await removeWorktree(worktree);
-  const updated = store.updateSession(item.id, { archived: true, worktree: undefined, statusDetail: `工作树已清理，分支 ${worktree.branch} 保留` });
-  store.activity(item.id, 'worktree', `已清理工作树，保留分支 ${worktree.branch}`); broadcast(); res.json(updated);
+  let updated = item;
+  for (const other of occupants) {
+    updated = store.updateSession(other.id, { archived: true, worktree: undefined, statusDetail: `工作树已清理，分支 ${worktree.branch} 保留` });
+    store.activity(other.id, 'worktree', `已清理工作树，保留分支 ${worktree.branch}`);
+  }
+  broadcast(); res.json(store.session(item.id) ?? updated);
 });
 app.post('/api/groups', (req, res) => {
-  if (req.body.kind !== undefined && req.body.kind !== 'topic') fail('群组类型无效');
-  const topic = req.body.kind === 'topic';
-  const created = store.addGroup(text(req.body.title, topic ? '话题标题' : '群组名称'), text(req.body.goal ?? '', topic ? '话题内容' : '共同目标', topic ? 30_000 : 4000, false), topic ? 'topic' : undefined);
-  const prompt = text(req.body.prompt ?? '', '群 prompt', 8000, false);
+  const created = store.addGroup(text(req.body.title, '项目名称'), text(req.body.goal ?? '', '项目说明', 30_000, false));
+  const prompt = text(req.body.prompt ?? '', '项目 prompt', 8000, false);
   const workspace = req.body.workspace ? directory(req.body.workspace) : undefined;
-  const group = prompt || workspace ? store.updateGroup(created.id, { ...(prompt ? { prompt } : {}), ...(workspace ? { workspace } : {}) }) : created;
-  store.activity(null, 'group', topic ? `发布了话题 ${group.title}` : `创建了群组 ${group.title}`); broadcast(); res.status(201).json(group);
+  const bot = 'bot' in req.body ? botPatch(req.body.bot) : undefined;
+  const group = prompt || workspace || bot ? store.updateGroup(created.id, { ...(prompt ? { prompt } : {}), ...(workspace ? { workspace } : {}), ...(bot ? { bot } : {}) }) : created;
+  // A project adopts the loose sessions already working in its directory.
+  const adopted = workspace ? store.attachSessionsUnder(group.id, workspace) : 0;
+  store.activity(null, 'group', `创建了项目 ${group.title}${adopted ? `，归入 ${adopted} 个会话` : ''}`); broadcast(); res.status(201).json(group);
 });
 app.patch('/api/groups/:id', (req, res) => {
-  const patch: { title?: string; goal?: string; prompt?: string; workspace?: string; pinned?: boolean; archived?: boolean } = {};
-  if ('title' in req.body) patch.title = text(req.body.title, '群组名称');
-  if ('goal' in req.body) patch.goal = text(req.body.goal, '共同目标', store.group(String(req.params.id))?.kind === 'topic' ? 30_000 : 4000, false);
-  if ('prompt' in req.body) patch.prompt = text(req.body.prompt ?? '', '群 prompt', 8000, false);
+  const patch: { title?: string; goal?: string; prompt?: string; workspace?: string; bot?: CoordinatorSettings; pinned?: boolean; archived?: boolean } = {};
+  if ('title' in req.body) patch.title = text(req.body.title, '项目名称');
+  if ('bot' in req.body) patch.bot = botPatch(req.body.bot);
+  if ('goal' in req.body) patch.goal = text(req.body.goal, '项目说明', 30_000, false);
+  if ('prompt' in req.body) patch.prompt = text(req.body.prompt ?? '', '项目 prompt', 8000, false);
   if ('workspace' in req.body) patch.workspace = req.body.workspace ? directory(req.body.workspace) : '';
   if ('pinned' in req.body) { if (typeof req.body.pinned !== 'boolean') fail('无效的布尔值'); patch.pinned = req.body.pinned; }
   if ('archived' in req.body) { if (typeof req.body.archived !== 'boolean') fail('无效的布尔值'); patch.archived = req.body.archived; }
-  const group = store.updateGroup(String(req.params.id), patch); broadcast(); res.json(group);
+  const group = store.updateGroup(String(req.params.id), patch);
+  if (patch.workspace) store.attachSessionsUnder(group.id, patch.workspace);
+  broadcast(); res.json(group);
 });
 app.post('/api/groups/:id/directories', async (req, res) => {
   const groupId = String(req.params.id);
   const group = store.group(groupId);
-  if (!group) fail('群组不存在', 404);
-  if (group!.archived) fail('请先从垃圾桶恢复群组', 409);
+  if (!group) fail('项目不存在', 404);
+  if (group!.archived) fail('请先从垃圾桶恢复项目', 409);
   const path = realpathSync(directory(req.body?.path));
   const ids: unknown = req.body?.sessionIds;
   if (!Array.isArray(ids) || !ids.length || ids.length > 100 || ids.some(id => typeof id !== 'string' || !id)) fail('请选择 1–100 个群成员');
   const selected = [...new Set(ids as string[])];
   // Reject an invalid selection before granting any member access.
-  for (const id of selected) if (session(id).groupId !== groupId) fail('只能授权当前群组内的成员', 409);
+  for (const id of selected) if (session(id).groupId !== groupId) fail('只能授权当前项目内的会话', 409);
   const results: GroupDirectoryResult[] = new Array(selected.length);
   let next = 0;
   const worker = async () => {
     while (next < selected.length) {
       const index = next++, sessionId = selected[index];
       try {
-        if (store.group(groupId)?.archived || session(sessionId).groupId !== groupId) fail('群组或成员归属已变化，请刷新后重试', 409);
+        if (store.group(groupId)?.archived || session(sessionId).groupId !== groupId) fail('项目或会话归属已变化，请刷新后重试', 409);
         const { status } = await appendSessionDirectory(sessionId, path);
         results[index] = { sessionId, status };
       } catch (error) {
@@ -1683,6 +1750,14 @@ app.post('/api/groups/:id/read', (req, res) => {
   const members = snapshot.sessions.filter(item => item.groupId === group.id)
     .map(({ id, unread, updatedAt }) => ({ id, unread, updatedAt }));
   res.json({ ...group, members, instanceId, revision: snapshot.revision });
+});
+/** Branches a new worktree can start from, with the current HEAD; empty outside git. */
+app.get('/api/groups/:id/branches', async (req, res) => {
+  const group = store.group(String(req.params.id)) ?? fail('项目不存在', 404);
+  const repo = group!.workspace && !demo ? await repositoryOf(group!.workspace) : null;
+  if (!repo) { res.json({ git: false, head: '', current: '', branches: [] }); return; }
+  const current = await git(repo.root, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => '');
+  res.json({ git: true, head: repo.head, current: current === 'HEAD' ? '' : current, branches: await localBranches(repo.root) });
 });
 app.get('/api/groups/:id', async (req, res) => {
   if (req.query.since !== undefined && typeof req.query.since !== 'string') fail('历史版本无效');
@@ -1735,8 +1810,8 @@ app.post('/api/groups/:id/messages', async (req, res) => {
   const messageText = text(req.body.text ?? '', '消息', 30_000, !images.length);
   const message = store.addMessage({ groupId: id, kind, text: messageText, ...(images.length ? { attachments: images } : {}), recipientIds: ids, senderId, senderName: principal.kind === 'share' ? principal.name : senderId ? session(senderId).title : '你', sourceMessageId, ...(references.length ? { references } : {}) });
   broadcast();
-  // In a topic, a message that names nobody is for the coordinator.
-  if (principal.kind === 'owner' && kind === 'note' && !ids.length && !senderId && store.group(id)?.kind === 'topic' && messageText.trim()) coordinator.trigger(id, { type: 'message', messageId: message.id });
+  // A message that names nobody is for the project's coordinator.
+  if (principal.kind === 'owner' && kind === 'note' && !ids.length && !senderId && messageText.trim()) coordinator.trigger(id, { type: 'message', messageId: message.id });
   // @-assignment sends immediately. Each recipient is independent: a failure
   // leaves that delivery pending or awaiting confirmation, never retried here.
   const errors: { sessionId: string; error: string }[] = [];
@@ -1782,12 +1857,12 @@ function imChannelState(kind: ImChannelKind, state: { state: ImChannelState['sta
     chats: Object.values(binding.chats).map(chat => ({ topic: store.group(chat.topicId)?.title ?? '已删除的话题' })), ...(pair ? { pairCode: pair } : {}) };
 }
 app.get('/api/im', async (_req, res) => {
-  const api = demo ? null : await agentSetup.managedApi().catch(() => null);
+  const api = await coordinatorConfig.base();
   const feishuState = feishu.status(), weixinState = weixin.status();
   const status: ImStatus = {
     feishu: { ...imChannelState('feishu', feishuState), ...(feishuSettings()?.appId ? { appId: feishuSettings()!.appId } : {}), ...(feishuState.botName ? { botName: feishuState.botName } : {}) },
     weixin: { ...imChannelState('weixin', weixinState), ...(weixinState.qr ? { qr: weixinState.qr } : {}), ...(weixinState.login ? { login: weixinState.login } : {}), ...(weixinState.account ? { account: weixinState.account } : {}) },
-    coordinator: api ? { model: process.env.SESSIONDECK_COORDINATOR_MODEL?.trim() || COORDINATOR_MODEL, source: api.source } : null,
+    coordinator: api ? { model: api.model, source: api.api.source } : null,
   };
   res.json(status);
 });
@@ -1830,7 +1905,7 @@ async function deliverNow(id: string, options: { autoStart?: boolean } = {}) {
   if (!targetWeb && !agentChat && !terminals.has(target.id)) fail('会话尚未启动或已经退出');
   const message = store.message(delivery.messageId);
   const images = message?.attachments?.length ? attachments.resolve(groupAttachmentScope(message.groupId), message.attachments.map(item => item.id)) : [];
-  if (images.length && targetWeb) fail('DeepSeek Harness 网页会话暂不支持图片任务，请使用终端会话接收；图片已保留在群聊中');
+  if (images.length && targetWeb) fail('DeepSeek Harness 网页会话暂不支持图片任务，请使用终端会话接收；图片已保留在项目中');
   deliveryLocks.add(id);
   try {
     // Web-only DeepSeek uses session.prompt; dsh-tui already owns the write
@@ -1852,7 +1927,7 @@ async function deliverNow(id: string, options: { autoStart?: boolean } = {}) {
     });
     broadcast();
     const updated = await pending;
-    store.activity(target.id, 'delivery', deliveryStatus === 'staged' ? '群组消息已填入终端，等待你按回车发送' : '群组消息已发送到原生会话');
+    store.activity(target.id, 'delivery', deliveryStatus === 'staged' ? '项目消息已填入终端，等待你按回车发送' : '项目消息已发送到原生会话');
     return updated;
   } finally { deliveryLocks.delete(id); broadcast(); }
 }
@@ -2161,12 +2236,12 @@ function canUseWebProxy(principal: Principal | null, token: string) {
   return canAccessWebProxy(principal, webProxy.get(token));
 }
 app.get(['/api/sessions/:id/web-previews', '/api/groups/:id/web-previews'], (req, res) => {
-  if (req.path.startsWith('/api/groups/')) { if (!store.group(String(req.params.id))) fail('群聊不存在', 404); }
+  if (req.path.startsWith('/api/groups/')) { if (!store.group(String(req.params.id))) fail('项目不存在', 404); }
   else session(String(req.params.id));
   res.json(webProxyAllowlist.map(origin => ({ url: origin, label: new URL(origin).host })));
 });
 app.post(['/api/sessions/:id/web-previews', '/api/groups/:id/web-previews'], (req, res) => {
-  if (req.path.startsWith('/api/groups/')) { if (!store.group(String(req.params.id))) fail('群聊不存在', 404); }
+  if (req.path.startsWith('/api/groups/')) { if (!store.group(String(req.params.id))) fail('项目不存在', 404); }
   else session(String(req.params.id));
   const parsed = parseServicePreviewUrl(typeof req.body?.url === 'string' ? req.body.url : '');
   if (!parsed.ok) fail(parsed.error);
@@ -2270,6 +2345,7 @@ server.listen(port, host, () => {
   // Tasks whose member already finished or failed before this start are collected now.
   if (!demo) for (const item of store.sessions()) groupReplies.statusChanged(item);
   relayNotices.start();
+  void refreshCoordinatorInfo();
   if (!demo) {
     const savedFeishu = feishuSettings();
     if (savedFeishu?.enabled) void feishu.configure(savedFeishu);

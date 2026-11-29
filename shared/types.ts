@@ -20,6 +20,8 @@ export interface BackendInfo {
     bypassOption?: boolean;
     /** The CLI accepts --effort at launch (Claude). */
     effortOption?: boolean;
+    /** The CLI can load an MCP server from a launch argument, so Dili's own tools can be injected per session. */
+    mcp?: boolean;
     additionalDirectories?: boolean;
   };
   note?: string;
@@ -84,7 +86,18 @@ export interface Session {
   worktree?: MemberWorktree;
   /** Group rules this member last received (briefingVersion); a change resends them. */
   groupBriefing?: string;
+  /** The agent's own structured account of how its last task ended (dili_report_done). */
+  report?: SessionReport;
   origin: 'created' | 'imported' | 'forked' | 'handoff';
+}
+
+/** Reported by the agent through Dili's MCP tool; never inferred from output. */
+export interface SessionReport {
+  outcome: 'succeeded' | 'failed';
+  summary: string;
+  filesModified: string[];
+  followUps: string[];
+  at: string;
 }
 
 export interface DiscoveredSession {
@@ -136,14 +149,16 @@ export interface GroupDirectoryResponse {
 
 export interface Group {
   id: string;
-  /** 'topic': one discussion thread in the Dili topic board, shown apart from group chats. */
+  /** Always 'topic' (a project). Older rows without it are upgraded when the store opens. */
   kind?: 'topic';
   title: string;
   goal: string;
-  /** Custom group prompt; empty means DEFAULT_GROUP_PROMPT. */
+  /** Custom project prompt; empty means DEFAULT_PROJECT_PROMPT. */
   prompt?: string;
   /** Shared working directory for members; isolated worktrees branch from its repository. */
   workspace?: string;
+  /** This project's 嘀哩 overrides the default API source and / or model. */
+  bot?: CoordinatorSettings;
   pinned?: boolean;
   /** Hide from active contacts without deleting history or changing members. */
   archived?: boolean;
@@ -253,6 +268,18 @@ export interface Activity {
   createdAt: string;
 }
 
+/** The project coordinator (嘀哩) as the page shows it: the agent whose API it
+ * borrows, so its avatar is that agent's; null until an API is configured. */
+/** Where 嘀哩 can borrow an API from: the managed providers Dili configures. */
+export type CoordinatorSource = 'dsh' | 'pi';
+/** The owner's default choice; empty fields mean "first available" and that source's default model. */
+export interface CoordinatorSettings { source?: CoordinatorSource; model?: string }
+export interface CoordinatorInfo {
+  backend: Backend; model: string;
+  /** Every source with a usable key, with the model 嘀哩 would use on it by default. */
+  sources: { id: CoordinatorSource; model: string }[];
+}
+
 export interface AppState {
   /** Order snapshots across HTTP and SSE; a new process has a new instance ID. */
   instanceId?: string;
@@ -260,6 +287,7 @@ export interface AppState {
   sessions: Session[];
   groups: Group[];
   backends: BackendInfo[];
+  coordinator?: CoordinatorInfo | null;
   activities: Activity[];
   defaultCwd: string;
   demo: boolean;
@@ -284,4 +312,5 @@ export interface StatePatch {
   groups?: Group[];
   activities?: { upsert: Activity[]; remove: string[] };
   backends?: BackendInfo[];
+  coordinator?: CoordinatorInfo | null;
 }

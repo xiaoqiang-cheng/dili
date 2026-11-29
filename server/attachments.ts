@@ -52,7 +52,7 @@ export function registerAttachments(app: express.Express, raw: typeof express.ra
     (req, res, next) => {
       if (!options.csrf(req,res)) { res.status(403).json({error:'操作凭证已过期，请刷新页面'}); return; }
       const allowed = group ? options.allowedGroup : options.allowed;
-      if (!allowed?.(String(req.params.id))) { res.status(409).json({error:'当前会话或群聊不可用'}); return; }
+      if (!allowed?.(String(req.params.id))) { res.status(409).json({error:'当前会话或项目不可用'}); return; }
       const type = req.headers['content-type']?.split(';',1)[0];
       if (!(TERMINAL_IMAGE_TYPES as readonly string[]).includes(type ?? '')) { res.status(415).json({error:'仅支持 PNG、JPEG、GIF 或 WebP 图片'}); return; }
       const length = Number(req.headers['content-length']);
