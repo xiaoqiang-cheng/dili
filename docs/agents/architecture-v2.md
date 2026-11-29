@@ -217,6 +217,6 @@ Dili 自带 MCP 服务 `POST /mcp`（Streamable HTTP, JSON-RPC），工具按作
 ## 11. 开放问题
 
 - 项目 bot 的路由质量是整个方案最大的不确定性，阶段 0 的验证脚本先回答它。
-- dsh / Pi 的 MCP 注入方式待核对；不支持时的回退是读原生记录。
+- 阶段 0 只给 Claude 注入（`--mcp-config`，不加 `--strict-mcp-config`）。Codex 的 Dili 会话都经同一个 app-server 进程，`-c mcp_servers.*` 是进程级的，无法按会话发令牌；要像 T3 那样在 `thread/start` / `thread/resume` / `thread/fork` 的配置里按线程注入，待核对 app-server 协议后做。dsh / Pi 的注入方式待核对；不支持时的回退是读原生记录。
 - 项目级分享的访客消息“待处理”在手机上的交互。
 - bot 的长期记忆文件（`MEMORY.md`）有价值，骨架稳定后再做。

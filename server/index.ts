@@ -55,6 +55,7 @@ import { relocateStoredWorkspaces } from './workspace-migration.ts';
 import { CodexBridge } from './codex.ts';
 import { ClaudeChatBridge, probeClaudeModels } from './claude-chat.ts';
 import { TopicMirror } from './topic-mirror.ts';
+import { CLAUDE_ALLOWED_TOOLS, McpTokens, claudeMcpConfig, createMcpHandler } from './mcp.ts';
 import { COORDINATOR_MODEL, Coordinator } from './coordinator.ts';
 import { ImHub, type ImBinding } from './im/hub.ts';
 import { FeishuChannel, type FeishuCredentials } from './im/feishu.ts';
@@ -285,6 +286,8 @@ const expectedNativeIds = new Map<string, string>();
 // Native hooks and async observations from a previous launch must never attach
 // to a new run of the same contact, even when the native session ID is unchanged.
 const launchIds = new Map<string, string>();
+// Dili's MCP tokens die with the launch they were issued for (docs/agents/architecture-v2.md §5).
+const mcpTokens = new McpTokens((sessionId, launchId) => launchIds.get(sessionId) === launchId);
 let closing = false;
 let backends: BackendInfo[] = demo ? demoBackends : await getBackendInfo();
 if (demo) seedDemo(store, process.cwd());
@@ -555,6 +558,19 @@ const jsonBody = express.json({ limit: '128kb' });
 // A proxied web app owns its own request body. Parsing it here would consume the
 // stream before /web-proxy can pipe it to the local service.
 app.use((req, res, next) => req.path.startsWith('/web-proxy') ? next() : jsonBody(req, res, next));
+// Agents reach Dili's own tools here with a per-launch bearer token; browsers
+// never do, so it is local-only and outside the cookie/CSRF path.
+app.all('/mcp', (_req, res, next) => {
+  if (res.locals.remote) return res.status(403).json({ error: 'MCP 只在运行 Dili 的电脑上可用' });
+  next();
+}, createMcpHandler({
+  tokens: mcpTokens,
+  sessions: () => store.sessions(),
+  session: id => store.session(id),
+  read: item => conversations.read(item),
+  report: (id, report) => { if (!store.session(id)) return; store.updateSession(id, { report }); store.activity(id, 'report', `回报任务${report.outcome === 'succeeded' ? '完成' : '未能完成'}：${report.summary.slice(0, 80)}`); scheduleBroadcast(); },
+  version: appVersion,
+}));
 // Login and share redemption run before a device exists; the remote listener
 // already requires a matching Origin for them, and SameSite blocks the cookie.
 const preAuth = new Set(['/api/auth/login', '/api/auth/redeem', '/api/auth/logout']);
@@ -1507,6 +1523,10 @@ async function startSession(id: string, body: { mode?: unknown; restart?: unknow
       const command: LaunchCommand = demo ? demoCommand() : await buildLaunch(item, dataDir, info(item.backend).capabilities);
       if (!demo && item.backend === 'pi') {
         status(item.id, { nativeSessionId: command.nativeSessionId, forkPending: false });
+      }
+      if (!demo && item.backend === 'claude' && info('claude').capabilities.mcp) {
+        // Dili's own tools, scoped to this launch; the user's MCP servers stay.
+        command.args.push('--mcp-config', claudeMcpConfig(`http://127.0.0.1:${port}/mcp`, mcpTokens.issue({ kind: 'session', sessionId: item.id, launchId })), '--allowedTools', CLAUDE_ALLOWED_TOOLS);
       }
       if (!demo && item.backend === 'claude') {
         // Persist the preallocated identity before the first hook/history write.

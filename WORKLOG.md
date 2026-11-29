@@ -7,6 +7,16 @@
 - 三问：1）跨后端中立——bot、MCP、项目树都不含后端分支，能力由适配器上报。2）四个后端——MCP 注入按后端核对，不支持者标 `mcp:false` 并回退读原生记录。3）不是假象——bot 的每个决定是可见卡片，风险动作先提议。
 - 下一步：阶段 0（MCP 服务 + 会话令牌注入 + 路由质量验证脚本），见文档第 10 节。
 
+## 2026-11-29：阶段 0 第一刀——Dili 自带 MCP 服务，Claude 会话按次注入令牌
+
+- 新增 `server/mcp.ts`：`POST /mcp` 实现 Streamable HTTP 的 JSON-RPC（initialize / ping / tools/list / tools/call，通知返回 202，不提供 GET 事件流）。工具四个：`dili_whoami`、`dili_list_sessions`、`dili_read_session`（按编号倒序分页，默认 30 条，单条截断 2000 字）、`dili_report_done`（结构化完成回报，落到 `Session.report`）。会话之间只读互看，不能互发消息，不能执行。
+- 令牌：`McpTokens` 只存内存，按会话发放；有效性 = 该会话当前 `launchId` 仍是发放时的那个，所以所有结束 launch 的路径（停止、退出、重启）自动使令牌失效，不另记一份；12 小时空闲过期；必须带 `Bearer` 方案。`/mcp` 在远程监听上一律 403。
+- 注入：Claude 启动（终端与图形）追加 `--mcp-config`，只声明 `dili` 这一个 http 服务，带 Authorization 头；不加 `--strict-mcp-config`，用户自己的 MCP 不受影响。能力位 `capabilities.mcp` 由 `--help` 是否含 `--mcp-config` 探测得出。
+- “同一项目”在阶段 0 的替身：同一群 / 话题，或同一工作目录（容忍尾部斜杠）；阶段 1 换成 `projectId`。
+- 三问：1）工具与令牌不含后端分支，注入由能力位决定。2）Codex 走共享 app-server，无法按会话发令牌，暂不注入并在蓝图中记录原因；dsh / Pi 待核对。3）`report` 来自 agent 自己的调用，不从输出推断；界面尚未显示它（阶段 1 的卡片一起做）。
+- Claude 会把 Dili 的工具当作需要授权的 MCP 工具；`--print` 模式下无人可答就直接放弃调用。启动时随 `--mcp-config` 一起传 `--allowedTools mcp__dili__<tool>,…`（四个工具都是只读或回报，预先放行不扩大权限）。`--allowedTools` 是可变参数，Dili 的 Claude 启动没有位置参数，不受影响。
+- 验证：`npm run check` 通过；`npm test` 552 项 / 548 通过 / 4 跳过 / 0 失败；`server/mcp.test.ts` 4 项覆盖握手、作用域、分页、回报、错误码、令牌随 launch 失效与空闲过期、Claude 配置形状。真实联调：`artifacts/mcp-smoke.mts`（未入库）起一个内存 Dili 存储和 `/mcp`，用本机 `claude --print` 启动，Claude 依次发 `server/discover`（未实现，返回 -32601 后它照常继续）、`initialize`、`notifications/initialized`、`tools/list`、`tools/call dili_whoami`，带 Bearer 头，答出同目录会话的名称。未在正式 Dili 实例里联调。
+
 ## 2026-11-24：界面统一使用“会话 / 会话列表”
 
 - 主导航与页面标题从“联系人 / 会话联系人”改为“会话列表”；单项对象统一说“会话”，包括搜索、排序、新建、Fork、来源、名称、返回列表和机器入口。

@@ -20,6 +20,8 @@ export interface BackendInfo {
     bypassOption?: boolean;
     /** The CLI accepts --effort at launch (Claude). */
     effortOption?: boolean;
+    /** The CLI can load an MCP server from a launch argument, so Dili's own tools can be injected per session. */
+    mcp?: boolean;
     additionalDirectories?: boolean;
   };
   note?: string;
@@ -84,7 +86,18 @@ export interface Session {
   worktree?: MemberWorktree;
   /** Group rules this member last received (briefingVersion); a change resends them. */
   groupBriefing?: string;
+  /** The agent's own structured account of how its last task ended (dili_report_done). */
+  report?: SessionReport;
   origin: 'created' | 'imported' | 'forked' | 'handoff';
+}
+
+/** Reported by the agent through Dili's MCP tool; never inferred from output. */
+export interface SessionReport {
+  outcome: 'succeeded' | 'failed';
+  summary: string;
+  filesModified: string[];
+  followUps: string[];
+  at: string;
 }
 
 export interface DiscoveredSession {
