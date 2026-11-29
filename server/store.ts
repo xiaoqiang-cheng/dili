@@ -119,7 +119,7 @@ export class Store {
   }
   updateGroup(id: string, patch: Partial<Pick<Group, 'title' | 'goal' | 'prompt' | 'workspace' | 'bot' | 'pinned' | 'archived' | 'unread' | 'lastMessage'>>): Group {
     const group = this.group(id);
-    if (!group) throw new Error('群组不存在');
+    if (!group) throw new Error('项目不存在');
     // This timestamp also identifies the revision consumed by group viewers.
     // Two mutations within the same millisecond must still invalidate history.
     const updatedAt = new Date(Math.max(Date.now(), Date.parse(group.updatedAt) + 1)).toISOString();
@@ -139,7 +139,7 @@ export class Store {
   }
   groupDetail(id: string, options: { before?: number; since?: string } = {}): GroupDetail {
     const group = this.group(id);
-    if (!group) throw new Error('群组不存在');
+    if (!group) throw new Error('项目不存在');
     if (options.before !== undefined && (!Number.isSafeInteger(options.before) || options.before < 1)) throw new Error('历史游标无效');
     if (options.since !== undefined && !Number.isFinite(Date.parse(options.since))) throw new Error('历史版本无效');
     // Small recent first page; explicit older pages and deltas keep the existing 200-row batch.
@@ -164,14 +164,14 @@ export class Store {
   }
   private insertMessage(input: Omit<GroupMessage, 'id' | 'createdAt'>): GroupMessage {
     {
-      if (!this.group(input.groupId)) throw new Error('群组不存在');
-      if (input.senderId && this.session(input.senderId)?.groupId !== input.groupId) throw new Error('发送者不属于这个群组');
+      if (!this.group(input.groupId)) throw new Error('项目不存在');
+      if (input.senderId && this.session(input.senderId)?.groupId !== input.groupId) throw new Error('发送者不属于这个项目');
       const source = input.sourceMessageId ? this.get<GroupMessage>('messages', input.sourceMessageId) : undefined;
-      if (input.sourceMessageId && source?.groupId !== input.groupId) throw new Error('转交来源必须是这个群组中的消息');
+      if (input.sourceMessageId && source?.groupId !== input.groupId) throw new Error('转交来源必须是这个项目中的消息');
       const recipientIds = [...new Set(input.recipientIds)];
       const references = [...new Set(input.references ?? [])].map(id => {
         const quoted = this.get<GroupMessage>('messages', id);
-        if (quoted?.groupId !== input.groupId || (quoted.kind !== 'reply' && quoted.kind !== 'result') || quoted.failed) throw new Error('只能引用这个群聊中的成员回答');
+        if (quoted?.groupId !== input.groupId || (quoted.kind !== 'reply' && quoted.kind !== 'result') || quoted.failed) throw new Error('只能引用这个项目中的会话回答');
         return quoted;
       });
       for (const id of recipientIds) {
@@ -351,14 +351,14 @@ export class Store {
   markGroupRead(id: string): Group {
     return this.transaction(() => {
       const group = this.group(id);
-      if (!group) throw new Error('群组不存在');
+      if (!group) throw new Error('项目不存在');
       for (const member of this.sessions()) if (member.groupId === id && member.unread > 0 && !needsAction(member)) this.updateSession(member.id, { unread: 0 });
       return group.unread ? this.updateGroup(id, { unread: 0 }) : group;
     });
   }
   private saveDelivery(delivery: Delivery): Delivery {
     const message = this.get<GroupMessage>('messages', delivery.messageId);
-    if (!message) throw new Error('群组消息不存在');
+    if (!message) throw new Error('项目消息不存在');
     const updated = this.put('deliveries', delivery);
     const group = this.updateGroup(message.groupId, {});
     this.put('messages', { ...message, revision: Date.parse(group.updatedAt) });

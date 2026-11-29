@@ -5,7 +5,7 @@
  * `{name}` substitutions and never HTML.
  */
 export const zh = {
-  'share.groupTitle': '共享群聊',
+  'share.groupTitle': '共享项目',
   'share.connected': '已连接',
   'share.reconnecting': '正在重连',
   'share.members': '群成员',
@@ -19,7 +19,7 @@ export const zh = {
   'share.sending': '发送中…',
   'share.sendTask': '发送并分派',
   'share.send': '发送',
-  'share.readOnly': '这是只读分享，可以查看群聊进展。',
+  'share.readOnly': '这是只读分享，可以查看项目进展。',
   'share.read': '只读',
   'share.write': '协作',
   'share.full': '全部',
@@ -163,7 +163,7 @@ export const zh = {
   'topic.edit': '编辑项目',
   'topic.publishNote': '一个目录就是一个项目。可以顺便拉上现有会话（分叉加入）或新建 AI 会话。',
   'topic.addNote': '现有会话会分叉出一个新会话加入，原会话保持不变；也可以在项目目录或新工作树里新建。',
-  'topic.editNote': '修改项目名称和目录。改目录后，目录里尚未归入任何群组的会话会被归入。',
+  'topic.editNote': '修改项目名称、目录和项目嘀哩。改目录后，目录里尚未归入任何项目的会话会被归入。',
   'topic.title': '项目名称',
   'topic.titlePlaceholder': '例如：Dili 工作台',
   'topic.body': '项目说明（可选）',
@@ -203,7 +203,7 @@ export const zh = {
   'topic.collapse': '收起 {name}',
   'topic.expand': '展开 {name}',
   'topic.root': '项目目录',
-  'topic.rootHelp': '项目只认这个目录；目录里尚未归入群组的会话会自动归入。',
+  'topic.rootHelp': '项目只认这个目录；目录里尚未归入项目的会话会自动归入。',
   'topic.noRoot': '未设目录',
   'topic.mainTree': '主目录',
   'topic.scratch': '未归项目',

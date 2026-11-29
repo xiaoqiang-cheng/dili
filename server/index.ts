@@ -413,8 +413,8 @@ function updatePreview(item: Session, transcript: ConversationTranscript, persis
 }
 function groupId(value: unknown): string | null {
   if (value === undefined || value === null || value === '') return null;
-  const id = text(value, '群组 ID');
-  if (!store.group(id)) fail('群组不存在', 404);
+  const id = text(value, '项目 ID');
+  if (!store.group(id)) fail('项目不存在', 404);
   return id;
 }
 function info(id: Backend) { return backends.find(b => b.id === id)!; }
@@ -795,12 +795,12 @@ app.post('/api/sessions/:id/shares', (req, res) => {
 });
 app.get('/api/groups/:id/shares', (req, res) => {
   const id = String(req.params.id);
-  if (!store.group(id)) fail('群聊不存在', 404);
+  if (!store.group(id)) fail('项目不存在', 404);
   res.json(auth.shares(undefined, id));
 });
 app.post('/api/groups/:id/shares', (req, res) => {
   const id = String(req.params.id);
-  if (!store.group(id)) fail('群聊不存在', 404);
+  if (!store.group(id)) fail('项目不存在', 404);
   const mode = req.body.mode as ShareMode;
   if (mode !== 'read' && mode !== 'write' && mode !== 'full') fail('分享权限无效');
   const ttl = req.body.ttlDays === null ? null : Number(req.body.ttlDays);
@@ -1072,7 +1072,7 @@ app.get('/api/events', (req, res) => {
 });
 
 app.get('/api/voice', (_req, res) => res.json(voiceEngine.status()));
-app.get('/api/groups/:id/voice', (req, res) => { if (!store.group(String(req.params.id))) fail('群聊不存在', 404); res.json(voiceEngine.status()); });
+app.get('/api/groups/:id/voice', (req, res) => { if (!store.group(String(req.params.id))) fail('项目不存在', 404); res.json(voiceEngine.status()); });
 app.get('/api/sessions/:id/voice', (req, res) => { session(String(req.params.id)); res.json(voiceEngine.status()); });
 app.post('/api/voice', (req, res) => {
   if (demo) fail('演示模式不修改语音设置', 409);
@@ -1173,7 +1173,7 @@ async function memberPlacement(targetGroup: string | null, value: unknown, membe
     if (group && !group.workspace) store.updateGroup(group.id, { workspace: cwd });
     return { cwd };
   }
-  if (!group) fail('只有群聊成员可以使用群工作区');
+  if (!group) fail('只有项目会话可以使用项目工作区');
   const workspace = group!.workspace ? directory(group!.workspace) : chosen ?? fail('请先在群设置中选择群工作区');
   if (placement === 'group') return { cwd: workspace };
   if (demo) fail('演示模式不创建 Git 工作树');
@@ -1211,7 +1211,7 @@ app.patch('/api/sessions/:id', async (req, res) => {
       const target = store.group(text(req.body.groupId, '项目'));
       if (!target) fail('项目不存在', 404);
       if (target.archived) fail('请先恢复归档的项目', 409);
-      if (item.groupId && item.groupId !== target.id) fail('会话已属于其他群组，请先移出', 409);
+      if (item.groupId && item.groupId !== target.id) fail('会话已属于其他项目，请先移出', 409);
       patch.groupId = target.id;
     }
   }
@@ -1701,21 +1701,21 @@ app.patch('/api/groups/:id', (req, res) => {
 app.post('/api/groups/:id/directories', async (req, res) => {
   const groupId = String(req.params.id);
   const group = store.group(groupId);
-  if (!group) fail('群组不存在', 404);
-  if (group!.archived) fail('请先从垃圾桶恢复群组', 409);
+  if (!group) fail('项目不存在', 404);
+  if (group!.archived) fail('请先从垃圾桶恢复项目', 409);
   const path = realpathSync(directory(req.body?.path));
   const ids: unknown = req.body?.sessionIds;
   if (!Array.isArray(ids) || !ids.length || ids.length > 100 || ids.some(id => typeof id !== 'string' || !id)) fail('请选择 1–100 个群成员');
   const selected = [...new Set(ids as string[])];
   // Reject an invalid selection before granting any member access.
-  for (const id of selected) if (session(id).groupId !== groupId) fail('只能授权当前群组内的成员', 409);
+  for (const id of selected) if (session(id).groupId !== groupId) fail('只能授权当前项目内的会话', 409);
   const results: GroupDirectoryResult[] = new Array(selected.length);
   let next = 0;
   const worker = async () => {
     while (next < selected.length) {
       const index = next++, sessionId = selected[index];
       try {
-        if (store.group(groupId)?.archived || session(sessionId).groupId !== groupId) fail('群组或成员归属已变化，请刷新后重试', 409);
+        if (store.group(groupId)?.archived || session(sessionId).groupId !== groupId) fail('项目或会话归属已变化，请刷新后重试', 409);
         const { status } = await appendSessionDirectory(sessionId, path);
         results[index] = { sessionId, status };
       } catch (error) {
@@ -1880,7 +1880,7 @@ async function deliverNow(id: string, options: { autoStart?: boolean } = {}) {
   if (!targetWeb && !agentChat && !terminals.has(target.id)) fail('会话尚未启动或已经退出');
   const message = store.message(delivery.messageId);
   const images = message?.attachments?.length ? attachments.resolve(groupAttachmentScope(message.groupId), message.attachments.map(item => item.id)) : [];
-  if (images.length && targetWeb) fail('DeepSeek Harness 网页会话暂不支持图片任务，请使用终端会话接收；图片已保留在群聊中');
+  if (images.length && targetWeb) fail('DeepSeek Harness 网页会话暂不支持图片任务，请使用终端会话接收；图片已保留在项目中');
   deliveryLocks.add(id);
   try {
     // Web-only DeepSeek uses session.prompt; dsh-tui already owns the write
@@ -1902,7 +1902,7 @@ async function deliverNow(id: string, options: { autoStart?: boolean } = {}) {
     });
     broadcast();
     const updated = await pending;
-    store.activity(target.id, 'delivery', deliveryStatus === 'staged' ? '群组消息已填入终端，等待你按回车发送' : '群组消息已发送到原生会话');
+    store.activity(target.id, 'delivery', deliveryStatus === 'staged' ? '项目消息已填入终端，等待你按回车发送' : '项目消息已发送到原生会话');
     return updated;
   } finally { deliveryLocks.delete(id); broadcast(); }
 }
@@ -2211,12 +2211,12 @@ function canUseWebProxy(principal: Principal | null, token: string) {
   return canAccessWebProxy(principal, webProxy.get(token));
 }
 app.get(['/api/sessions/:id/web-previews', '/api/groups/:id/web-previews'], (req, res) => {
-  if (req.path.startsWith('/api/groups/')) { if (!store.group(String(req.params.id))) fail('群聊不存在', 404); }
+  if (req.path.startsWith('/api/groups/')) { if (!store.group(String(req.params.id))) fail('项目不存在', 404); }
   else session(String(req.params.id));
   res.json(webProxyAllowlist.map(origin => ({ url: origin, label: new URL(origin).host })));
 });
 app.post(['/api/sessions/:id/web-previews', '/api/groups/:id/web-previews'], (req, res) => {
-  if (req.path.startsWith('/api/groups/')) { if (!store.group(String(req.params.id))) fail('群聊不存在', 404); }
+  if (req.path.startsWith('/api/groups/')) { if (!store.group(String(req.params.id))) fail('项目不存在', 404); }
   else session(String(req.params.id));
   const parsed = parseServicePreviewUrl(typeof req.body?.url === 'string' ? req.body.url : '');
   if (!parsed.ok) fail(parsed.error);

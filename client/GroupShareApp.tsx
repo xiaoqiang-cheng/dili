@@ -107,7 +107,7 @@ export default function GroupShareApp({ status }: { status: ShareStatus }) {
     {membersOpen && <div className="share-group-details">{detail?.group.goal && <p>{detail.group.goal}</p>}<div className="share-member-list" aria-label={t('share.members')}>{members.map(member => <button type="button" className="share-member-item" disabled={!writable || busy || member.archived} key={member.id} onClick={() => { choose(member); setMembersOpen(false); }}><BackendAvatar backend={member.backend} small /><span>{member.title}<small>{member.running ? t('share.running') : t('share.stopped')}</small></span></button>)}</div></div>}
     <section ref={feed} className="group-timeline share-group-timeline" onScroll={() => { const node = feed.current; if (node) follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 100; }} aria-label="群消息">
       {detail?.page?.before != null && <button className="button secondary" disabled={older} onClick={() => void loadOlder()}>加载更早消息</button>}
-      {!detail && <p>正在加载群聊…</p>}
+      {!detail && <p>正在加载项目…</p>}
       {detail?.messages.map(message => {
         const sender = members.find(member => member.id === message.senderId);
         return <article key={message.id} className={`group-message kind-${message.kind}${!message.senderId && message.senderName === status.name ? ' mine' : ''}`}>

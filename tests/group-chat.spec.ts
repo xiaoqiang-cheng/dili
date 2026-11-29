@@ -532,7 +532,7 @@ test('returning to a group displays its cached history while remote refresh is b
     await page.evaluate(id => { location.hash = `/groups/${id}`; }, group.id);
     await expect.poll(() => requested).toBe(true);
     await expect(page.locator('.group-message').filter({ hasText: '方案成员的结论' })).toBeVisible();
-    await expect(page.getByText('正在读取群组动态…', { exact: true })).toBeHidden();
+    await expect(page.getByText('正在读取项目动态…', { exact: true })).toBeHidden();
   } finally { release(); }
 });
 
@@ -556,7 +556,7 @@ test('rapid group navigation retains a first read that finishes off-screen and n
     await page.evaluate(id => { location.hash = `/groups/${id}`; }, other.id);
     await expect(page.locator('.group-message').filter({ hasText: '方案成员的结论' })).toBeVisible();
     await page.evaluate(id => { location.hash = `/groups/${id}`; }, group.id);
-    await expect(page.getByText('正在读取群组动态…', { exact: true })).toBeVisible();
+    await expect(page.getByText('正在读取项目动态…', { exact: true })).toBeVisible();
     expect(firstRequests).toBe(1);
     await page.evaluate(id => { location.hash = `/groups/${id}`; }, other.id);
     await expect(page.locator('.group-message').filter({ hasText: '方案成员的结论' })).toBeVisible();
@@ -570,13 +570,13 @@ test('rapid group navigation retains a first read that finishes off-screen and n
       (window as unknown as { groupLoaders: string[] }).groupLoaders = seen;
       new MutationObserver(records => {
         for (const record of records) for (const node of record.addedNodes) {
-          if (node.textContent?.includes('正在读取群组动态')) seen.push(node.textContent);
+          if (node.textContent?.includes('正在读取项目动态')) seen.push(node.textContent);
         }
       }).observe(document.body, { childList: true, subtree: true });
     });
     await page.evaluate(id => { location.hash = `/groups/${id}`; }, group.id);
     await expect(page.locator('.group-message').filter({ hasText: '方案成员的结论' })).toBeVisible();
-    await expect(page.getByText('正在读取群组动态…', { exact: true })).toBeHidden();
+    await expect(page.getByText('正在读取项目动态…', { exact: true })).toBeHidden();
     expect(await page.evaluate(() => (window as unknown as { groupLoaders: string[] }).groupLoaders)).toEqual([]);
     expect(firstRequests).toBe(1);
   } finally { release(); }

@@ -186,10 +186,10 @@ export function authorize(principal: Principal | null, remote: boolean, method: 
   if (principal.groupId) {
     const groupRoute = path.startsWith('/api/groups/');
     const globalRead = ['/api/config', '/api/state', '/api/events'].includes(path);
-    if (!globalRead && (!groupRoute || params.id !== principal.groupId)) return { allowed: false, status: 404, error: '群聊不存在' };
+    if (!globalRead && (!groupRoute || params.id !== principal.groupId)) return { allowed: false, status: 404, error: '项目不存在' };
     return { allowed: true };
   }
-  if (path.startsWith('/api/groups/')) return { allowed: false, status: 404, error: '群聊不存在' };
+  if (path.startsWith('/api/groups/')) return { allowed: false, status: 404, error: '项目不存在' };
   // Session-bound routes must target the shared session; the rest are filtered.
   if (params.id !== undefined && params.id !== principal.sessionId) return { allowed: false, status: 404, error: '会话不存在' };
   return { allowed: true };

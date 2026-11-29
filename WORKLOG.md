@@ -15,6 +15,13 @@
 - 验证：`server/coordinator.test.ts` 新增 2 项（路由成功 / 反问 / 无模型；hub 的未固定、反问不投递、固定与取消、回退）；`npm test` 全量通过；`tests/topics.spec.ts` 通过。
 - 未做：IM 里的审批提醒仍按“聊天最近交给的项目”推送；多设备同一聊天的固定状态按渠道绑定保存。
 
+## 2026-11-30：分享视图与错误文案里残留的“群聊 / 群组”改为“项目”
+
+- `share.groupTitle` → 共享项目、只读说明、项目编辑提示；`GroupShareApp` 加载文案；项目动态区域的 aria-label、加载 / 重试 / 替换草稿对话框标题；活动类型“群组”→“项目”。
+- 服务端错误文案同步（`项目不存在`、`请先从垃圾桶恢复项目`、`只能授权当前项目内的会话` 等），IM 相关的“微信群聊 / 飞书群组”保留，因为那是渠道本身的词。
+- 三问：纯文案，不改契约；`tests/web.spec.ts`、`tests/group-chat.spec.ts` 的文本断言同步更新。
+- 未做：蓝图 2.5 的项目级分享（独立令牌、范围含工作树 diff、访客消息待处理）仍未排期，目前项目分享沿用原群聊分享链路。
+
 ## 2026-11-30：嘀哩的默认 API 来源与模型可在设置里选，项目可单独改
 
 - `server/coordinator-config.ts`：默认 = 设置里保存的来源（否则第一个有 Key 的受管 provider）+ 保存的模型（否则 dsh 用 `deepseek-v4-flash`、Pi 用它自己配置的模型；`SESSIONDECK_COORDINATOR_MODEL` 仍强制覆盖）。项目 `Group.bot { source?, model? }` 覆盖来源与模型；**显式选了没有 Key 的来源就解析为 null**，项目显示“未配置”，不悄悄换到别的 provider。

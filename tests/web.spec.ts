@@ -182,10 +182,10 @@ test('group history failures have their own retry without losing the workspace',
   await page.route(`**/api/groups/${group.id}`, route => route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: '临时读取失败' }) }));
   await page.goto('/');
   await page.goto('/#/topics'); await page.locator('.topic-channel', { hasText: '加载恢复回归' }).locator('.topic-channel-main').click();
-  await expect(page.getByRole('alert')).toContainText('群组动态加载失败：临时读取失败');
+  await expect(page.getByRole('alert')).toContainText('项目动态加载失败：临时读取失败');
   await expect(page.getByRole('heading', { name: '加载恢复回归', level: 1 })).toBeVisible();
   await page.unroute(`**/api/groups/${group.id}`);
-  await page.getByRole('button', { name: '重试群组动态', exact: true }).click();
+  await page.getByRole('button', { name: '重试项目动态', exact: true }).click();
   await expect(page.getByLabel('项目消息')).toBeVisible();
   await expect(page.getByRole('alert')).not.toBeVisible();
 });
@@ -558,7 +558,7 @@ test('group messages become editable directed tasks with persistent source and e
   const composer = page.getByLabel('项目消息');
   await composer.fill('必须保留的已有草稿');
   await original.getByRole('button', { name: '转交为任务', exact: true }).click();
-  const replacement = page.getByRole('dialog', { name: '替换当前群组草稿？' });
+  const replacement = page.getByRole('dialog', { name: '替换当前项目草稿？' });
   await expect(replacement.getByText('必须保留的已有草稿', { exact: true })).toBeVisible();
   await replacement.getByRole('button', { name: '保留当前草稿', exact: true }).click();
   await expect(composer).toHaveValue('必须保留的已有草稿');

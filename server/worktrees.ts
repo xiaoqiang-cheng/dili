@@ -71,7 +71,7 @@ export async function mergeWorktree(worktree: MemberWorktree, memberTitle: strin
   if (before.uncommitted) fail(`成员工作树还有 ${before.uncommitted} 处未提交改动，请让成员提交后再合并`);
   if (before.workspaceDirty) fail(`群工作区有 ${before.workspaceDirty} 处未提交改动，请先提交或暂存`);
   if (!before.ahead) fail('成员分支没有新的提交，无需合并');
-  try { await git(worktree.repository, ['merge', '--no-ff', '--no-edit', '-m', `合并群聊成员 ${memberTitle} 的分支 ${worktree.branch}`, worktree.branch], 120_000); }
+  try { await git(worktree.repository, ['merge', '--no-ff', '--no-edit', '-m', `合并项目会话 ${memberTitle} 的分支 ${worktree.branch}`, worktree.branch], 120_000); }
   catch (error) {
     const conflicts = await git(worktree.repository, ['diff', '--name-only', '--diff-filter=U']).catch(() => '');
     await git(worktree.repository, ['merge', '--abort']).catch(() => {});

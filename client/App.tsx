@@ -91,8 +91,8 @@ function HelpDialog({ close }: { close: () => void }) {
   return <ModalShell title="使用说明与快捷键" subtitle="在卡片上看状态，进入原生会话继续工作。" close={close}>
     <div className="help-content">
       <h3>常用操作</h3>
-      <dl className="shortcut-list"><div><dt>定位当前页面搜索</dt><dd><kbd>Ctrl / ⌘</kbd> + <kbd>K</kbd></dd></div><div><dt>打开这份说明</dt><dd><kbd>?</kbd></dd></div><div><dt>关闭当前面板</dt><dd><kbd>Esc</kbd></dd></div><div><dt>发布群组消息</dt><dd><kbd>Ctrl / ⌘</kbd> + <kbd>Enter</kbd></dd></div></dl>
-      <p>搜索和帮助快捷键只在非输入区域生效。终端内的快捷键和 Esc 交给原生 Agent；群组输入框内可用发布快捷键。</p>
+      <dl className="shortcut-list"><div><dt>定位当前页面搜索</dt><dd><kbd>Ctrl / ⌘</kbd> + <kbd>K</kbd></dd></div><div><dt>打开这份说明</dt><dd><kbd>?</kbd></dd></div><div><dt>关闭当前面板</dt><dd><kbd>Esc</kbd></dd></div><div><dt>发布项目消息</dt><dd><kbd>Ctrl / ⌘</kbd> + <kbd>Enter</kbd></dd></div></dl>
+      <p>搜索和帮助快捷键只在非输入区域生效。终端内的快捷键和 Esc 交给原生 Agent；项目输入框内可用发布快捷键。</p>
       <h3>如何理解状态</h3>
       <ul className="status-guide"><li><span className="status-badge running">运行中</span><span>后端正在执行任务。</span></li><li><span className="status-badge waiting">等待输入 / 审批</span><span>需要你进入会话回复或决定。</span></li><li><span className="status-badge idle">空闲 / 已停止</span><span>当前没有执行任务；不代表工作已验收。</span></li><li><span className="status-badge unknown">状态未知</span><span>目前没有足够信息确认状态，进入原生会话查看。</span></li></ul>
       <p>标有“估测”的状态来自终端输出。卡片上的提醒、来源说明和原生会话可帮助你判断；断线时保留最后收到的状态。</p>
@@ -343,7 +343,7 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
       const absentSession = selectedId && !next.sessions.some((session) => session.id === selectedId);
       if (absentGroup || absentSession) {
         updateRoute({ view: absentGroup ? (topicView ? 'topics' : 'contacts') : view, selectedId: absentSession ? null : selectedId }, true);
-        notify(absentSession ? '链接中的会话已不存在，已返回会话列表' : absentGroup && topicView ? '链接中的项目已不存在，已返回项目列表' : '链接中的群组已不存在，已返回会话列表');
+        notify(absentSession ? '链接中的会话已不存在，已返回会话列表' : absentGroup && topicView ? '链接中的项目已不存在，已返回项目列表' : '链接中的项目已不存在，已返回会话列表');
       }
       acceptState(next);
     }).catch((cause) => { if (live) setConnectionError(`暂时无法打开此链接：${cause.message}`); });
@@ -500,7 +500,7 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
       stateRef.current = applyGroupRead(stateRef.current, receipt);
       sessionsRef.current = stateRef.current?.sessions ?? null;
       setState(current => applyGroupRead(current, receipt));
-    }).catch(cause => setError(cause instanceof Error ? cause.message : '无法标记群聊已读'));
+    }).catch(cause => setError(cause instanceof Error ? cause.message : '无法标记项目已读'));
   }, [groupId]);
   const openSessionForInput = (session: Session) => {
     const graphical = !state?.demo && !!state?.backends.find(item => item.id === session.backend)?.capabilities.graphicalChat;
@@ -709,10 +709,10 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
         </>}
     </main>
     {listView && <Splitter label="调整会话列表宽度" value={effectiveContactWidth} min={220} max={contactMaxWidth} onChange={setContactWidth} onCommit={value => writeLocalPreference('sessiondeck.layout.contacts-px', String(value))} />}
-    {listView && <section hidden={!!selected} className={`conversation-placeholder ${currentGroup ? 'group-conversation' : ''}`} aria-label={currentGroup ? '群组动态' : '会话面板'} inert={!!modal}>
+    {listView && <section hidden={!!selected} className={`conversation-placeholder ${currentGroup ? 'group-conversation' : ''}`} aria-label={currentGroup ? '项目动态' : '会话面板'} inert={!!modal}>
       {currentGroup ? <>
-          {currentGroup && groupError && <div className="error-banner" role="alert"><span>群组动态加载失败：{groupError}</span><button className="text-button" onClick={() => setGroupReload((value) => value + 1)}>重试群组动态</button></div>}
-          {currentGroup && !groupError && (!detail || detail.group.id !== currentGroup.id) && <div className="loading-state" role="status"><LoaderCircle size={20} className="spin" /><p>正在读取群组动态…</p></div>}
+          {currentGroup && groupError && <div className="error-banner" role="alert"><span>项目动态加载失败：{groupError}</span><button className="text-button" onClick={() => setGroupReload((value) => value + 1)}>重试项目动态</button></div>}
+          {currentGroup && !groupError && (!detail || detail.group.id !== currentGroup.id) && <div className="loading-state" role="status"><LoaderCircle size={20} className="spin" /><p>正在读取项目动态…</p></div>}
           {currentGroup && detail && detail.group.id === currentGroup.id && <GroupChat coordinator={projectCoordinator(currentGroup.bot, state.coordinator ?? null)} candidates={sessions.filter(session => !session.archived && session.groupId !== currentGroup.id)} invite={(source) => inviteToTopic(currentGroup, source)} active={!selected && !modal} onShare={() => setModal({ type: 'shareLink', group: currentGroup })} key={currentGroup.id} group={currentGroup} detail={detail} loadOlder={loadOlder} loadingOlder={loadingOlder} readSource={readSource} resolveDelivery={(delivery, resolution) => void run(`resolve:${delivery.id}`, () => api(`/deliveries/${delivery.id}/resolve`, { attemptId: delivery.attempts?.at(-1)?.id, resolution }), '已记录核对结果')} members={sessions.filter((session) => session.groupId === groupId)} demo={state.demo} busy={busy}
             chatCapable={(member) => !state.demo && ['codex', 'claude', 'pi'].includes(member.backend) && !!state.backends.find((backend) => backend.id === member.backend)?.capabilities.graphicalChat}
             confirmReplace={(message, draft, proceed) => setModal({ type: 'replaceDraft', draft, sourceName: message.senderName || '我', proceed })}
@@ -797,7 +797,7 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
     {modal?.type === 'appearance' && <AppearanceDialog close={closeModal} />}
     {modal?.type === 'debug' && <DebugPanel close={closeModal} />}
     {modal?.type === 'topic' && state && <TopicDialog mode={modal.mode} state={state} close={closeModal} notify={notify} done={(topic, errors) => { void refresh().catch(() => {}); closeModal(); setGroupReload(value => value + 1); if (modal.mode.type === 'create') notify('项目已创建'); else if (modal.mode.type === 'edit') notify('项目已更新'); if (errors.length) setError(`部分参与者未能加入或未收到消息：${errors.join('；')}`); navigate(`topic:${topic.id}`); }} />}
-    {modal?.type === 'replaceDraft' && <ModalShell title="替换当前群组草稿？" subtitle={`将 ${modal.sourceName} 的消息转交为任务，当前草稿需要先处理。`} close={closeModal}><div className="modal-fields"><p className="draft-replace-preview">{modal.draft || '当前草稿已选择接收成员。'}</p><p className="form-note">保留草稿会取消这次转交。替换后，可编辑任务内容并选择接收成员；创建任务仍需你提交。</p></div><div className="modal-footer"><button className="button secondary" onClick={closeModal}>保留当前草稿</button><button className="button primary" onClick={() => { modal.proceed(); closeModal(); }}>替换为转交任务</button></div></ModalShell>}
+    {modal?.type === 'replaceDraft' && <ModalShell title="替换当前项目草稿？" subtitle={`将 ${modal.sourceName} 的消息转交为任务，当前草稿需要先处理。`} close={closeModal}><div className="modal-fields"><p className="draft-replace-preview">{modal.draft || '当前草稿已选择接收成员。'}</p><p className="form-note">保留草稿会取消这次转交。替换后，可编辑任务内容并选择接收成员；创建任务仍需你提交。</p></div><div className="modal-footer"><button className="button secondary" onClick={closeModal}>保留当前草稿</button><button className="button primary" onClick={() => { modal.proceed(); closeModal(); }}>替换为转交任务</button></div></ModalShell>}
     {modal?.type === 'shareLink' && <ShareDialog group={modal.group} session={modal.session} close={closeModal} notify={notify} />}
     {modal?.type === 'groupDirectories' && state && <GroupWorkspacePermissions group={state.groups.find(item => item.id === modal.group.id) ?? modal.group} members={state.sessions.filter(item => item.groupId === modal.group.id)} backends={state.backends} close={closeModal} refresh={refresh} />}
     {modal?.type === 'directories' && state && <WorkspacePermissions session={state.sessions.find(item => item.id === modal.session.id) ?? modal.session} backend={state.backends.find(item => item.id === modal.session.backend)!} close={closeModal} refresh={refresh} />}
@@ -891,7 +891,7 @@ function FilterMenu({ active, reset, children }: { active: boolean; reset: () =>
 function EmptyState({ filtered, view, group, backendCount, connections, create, importSessions, clear }: { filtered: boolean; view: View; group: boolean; backendCount: number; connections: () => void; create: () => void; importSessions: () => void; clear: () => void }) {
   const waiting = view === 'attention'; const archive = view === 'archive'; const running = view === 'running';
   const first = !filtered && !waiting && !archive && !running && !group;
-  return <div className="empty-state">{filtered ? <Search size={26} strokeWidth={1.5} /> : waiting ? <CheckCheck size={26} strokeWidth={1.5} /> : group ? <UsersRound size={26} strokeWidth={1.5} /> : archive ? <Trash2 size={26} strokeWidth={1.5} /> : <MessageSquare size={26} strokeWidth={1.5} />}<h3>{filtered ? '没有找到匹配的会话' : running ? '目前没有正在执行的任务' : waiting ? '没有未读的提醒' : archive ? '垃圾桶是空的' : group ? '群组还没有成员' : '还没有会话'}</h3><p>{filtered ? '试试其他关键词，或调整后端与状态筛选。' : running ? '会话开始执行任务后会出现在这里。' : waiting ? '会话等待输入、审批或出现异常时会在这里出现，打开后即视为已读。' : archive ? '移入垃圾桶的会话和群聊会保留在这里，可随时恢复；会话也可以在卡片菜单中清理。' : group ? '新建会话，或将已有会话 Fork 入群。' : backendCount ? '新建一个会话，或导入本机已有的原生对话。' : '尚未检测到本机 Agent，可先查看后端安装情况；已有历史仍可尝试导入。'}</p><div>{filtered ? <button className="button secondary" onClick={clear}>清除筛选</button> : !waiting && !archive && !running && <><button className="button primary" onClick={create}><Plus size={15} />{group ? '添加成员' : '新建会话'}</button>{!group && <button className="button secondary" onClick={importSessions}><ArrowDownToLine size={15} /> 导入已有对话</button>}</>}</div>{first && <button className="text-button" onClick={connections}>{backendCount ? '查看后端连接与能力' : '查看后端安装情况'}<ArrowRight size={13} /></button>}</div>;
+  return <div className="empty-state">{filtered ? <Search size={26} strokeWidth={1.5} /> : waiting ? <CheckCheck size={26} strokeWidth={1.5} /> : group ? <UsersRound size={26} strokeWidth={1.5} /> : archive ? <Trash2 size={26} strokeWidth={1.5} /> : <MessageSquare size={26} strokeWidth={1.5} />}<h3>{filtered ? '没有找到匹配的会话' : running ? '目前没有正在执行的任务' : waiting ? '没有未读的提醒' : archive ? '垃圾桶是空的' : group ? '项目还没有会话' : '还没有会话'}</h3><p>{filtered ? '试试其他关键词，或调整后端与状态筛选。' : running ? '会话开始执行任务后会出现在这里。' : waiting ? '会话等待输入、审批或出现异常时会在这里出现，打开后即视为已读。' : archive ? '移入垃圾桶的会话和项目会保留在这里，可随时恢复；会话也可以在卡片菜单中清理。' : group ? '新建会话，或将已有会话 Fork 入群。' : backendCount ? '新建一个会话，或导入本机已有的原生对话。' : '尚未检测到本机 Agent，可先查看后端安装情况；已有历史仍可尝试导入。'}</p><div>{filtered ? <button className="button secondary" onClick={clear}>清除筛选</button> : !waiting && !archive && !running && <><button className="button primary" onClick={create}><Plus size={15} />{group ? '添加成员' : '新建会话'}</button>{!group && <button className="button secondary" onClick={importSessions}><ArrowDownToLine size={15} /> 导入已有对话</button>}</>}</div>{first && <button className="text-button" onClick={connections}>{backendCount ? '查看后端连接与能力' : '查看后端安装情况'}<ArrowRight size={13} /></button>}</div>;
 }
 
 function BackendSettings({ state, refresh, onCreate, local, onTerminal }: { state: AppState; refresh: () => void; onCreate: (backend: Backend) => void; local: boolean; onTerminal: (id: string) => void }) {
