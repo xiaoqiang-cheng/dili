@@ -17,8 +17,8 @@ test('a message completed after navigation clears its submitted draft and preser
   let intercepted = 0;
   await page.route(`**/api/groups/${first.id}/messages`, async route => { intercepted++; await held; await route.continue(); });
   await page.goto(`/#/groups/${first.id}`);
-  const navigate = (title: string) => page.getByRole('button', { name: new RegExp('进入群聊 ' + title) }).click();
-  await page.getByLabel('群组消息').fill('第一条发布成功后应清掉原草稿');
+  const navigate = async (title: string) => { await page.goto('/#/topics'); await page.locator('.topic-channel', { hasText: title }).locator('.topic-channel-main').click(); };
+  await page.getByLabel('项目消息').fill('第一条发布成功后应清掉原草稿');
   await page.getByRole('button', { name: '发送', exact: true }).click();
   await expect.poll(() => intercepted).toBe(1);
   await navigate(second.title);
@@ -28,20 +28,20 @@ test('a message completed after navigation clears its submitted draft and preser
   await expect.poll(() => page.evaluate(id => sessionStorage.getItem(`sessiondeck.group-draft.${id}`), first.id)).toBeNull();
   await navigate(first.title);
   await expect(page.getByRole('article').getByText('第一条发布成功后应清掉原草稿', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('群组消息')).toHaveValue('');
+  await expect(page.getByLabel('项目消息')).toHaveValue('');
 
   held = new Promise<void>(resolve => { release = resolve; });
-  await page.getByLabel('群组消息').fill('第二条也会成功发布');
+  await page.getByLabel('项目消息').fill('第二条也会成功发布');
   await page.getByRole('button', { name: '发送', exact: true }).click();
   await expect.poll(() => intercepted).toBe(2);
   await navigate(second.title);
   await navigate(first.title);
-  await page.getByLabel('群组消息').fill('等待响应期间写下的下一条草稿');
+  await page.getByLabel('项目消息').fill('等待响应期间写下的下一条草稿');
   release();
   await expect(page.getByRole('article').getByText('第二条也会成功发布', { exact: true })).toBeVisible();
-  await expect(page.getByLabel('群组消息')).toHaveValue('等待响应期间写下的下一条草稿');
+  await expect(page.getByLabel('项目消息')).toHaveValue('等待响应期间写下的下一条草稿');
   await page.reload();
-  await expect(page.getByLabel('群组消息')).toHaveValue('等待响应期间写下的下一条草稿');
+  await expect(page.getByLabel('项目消息')).toHaveValue('等待响应期间写下的下一条草稿');
 });
 
 test('a failed Fork retains editable fields for retry, and a dismissed menu dialog restores keyboard focus', async ({ page }) => {
@@ -73,7 +73,7 @@ test('confirming a Chinese composition does not submit a group message, while th
   let submissions = 0;
   page.on('request', request => { if (request.method() === 'POST' && request.url().endsWith(`/api/groups/${group.id}/messages`)) submissions++; });
   await page.goto(`/#/groups/${group.id}`);
-  const composer = page.getByLabel('群组消息');
+  const composer = page.getByLabel('项目消息');
   await composer.fill('这段中文还在选择输入候选');
   await composer.dispatchEvent('keydown', { key: 'Enter', ctrlKey: true, isComposing: true });
   await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
@@ -112,7 +112,7 @@ test('a thousand-message group opens recent history, reveals older sources, and 
   await expect(page.locator('.group-message')).toHaveCount(200);
   await expect(page.locator('.history-range')).toContainText('显示第 801–1000 条，共 1000 条');
   await expect(page.locator('#group-message-history-0')).toHaveCount(0);
-  const composer = page.getByLabel('群组消息');
+  const composer = page.getByLabel('项目消息');
   await composer.fill('展开旧消息时保留这段草稿');
   const anchorTop = () => page.locator('#group-message-history-800').evaluate(element => element.getBoundingClientRect().top - element.closest('.message-list')!.getBoundingClientRect().top);
   await page.getByRole('button', { name: '显示更早 200 条', exact: true }).scrollIntoViewIfNeeded();

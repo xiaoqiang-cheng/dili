@@ -205,10 +205,10 @@ test('directed group delivery stays pending on failure, retries once, and cancel
   const member = await createSession(page.request, '投递恢复成员', group.id);
   try {
     await page.goto(`/#/groups/${group.id}`);
-    await page.getByLabel('群组消息').fill('RECOVERY-TASK-ONE');
+    await page.getByLabel('项目消息').fill('RECOVERY-TASK-ONE');
     await page.locator('.recipient-picker').getByRole('button', { name: /投递恢复成员/ }).click();
     // Immediate delivery fails for a stopped terminal member and stays pending.
-    await page.getByRole('button', { name: '发送任务', exact: true }).click();
+    await page.getByRole('button', { name: '发送', exact: true }).click();
     await expect(page.locator('.error-banner')).toContainText('请先进入并启动目标会话');
     const task = page.locator('.group-message').filter({ hasText: 'RECOVERY-TASK-ONE' });
     let detail = await (await page.request.get(`/api/groups/${group.id}`)).json() as GroupDetail;
@@ -230,9 +230,9 @@ test('directed group delivery stays pending on failure, retries once, and cancel
     await expect(page.getByText('已填入 · 在私聊按回车发送')).toBeVisible();
     // Stopped again, the next task stays pending and can be cancelled.
     await mutate(page.request, `/sessions/${member.id}/stop`);
-    await page.getByLabel('群组消息').fill('RECOVERY-TASK-CANCEL');
+    await page.getByLabel('项目消息').fill('RECOVERY-TASK-CANCEL');
     await page.locator('.recipient-picker').getByRole('button', { name: /投递恢复成员/ }).click();
-    await page.getByRole('button', { name: '发送任务', exact: true }).click();
+    await page.getByRole('button', { name: '发送', exact: true }).click();
     await page.locator('.group-message').filter({ hasText: 'RECOVERY-TASK-CANCEL' }).getByRole('button', { name: '取消投递', exact: true }).click();
     await expect(page.getByText('已取消', { exact: true })).toBeVisible();
     detail = await (await page.request.get(`/api/groups/${group.id}`)).json() as GroupDetail;

@@ -149,11 +149,11 @@ export interface GroupDirectoryResponse {
 
 export interface Group {
   id: string;
-  /** 'topic': one discussion thread in the Dili topic board, shown apart from group chats. */
+  /** Always 'topic' (a project). Older rows without it are upgraded when the store opens. */
   kind?: 'topic';
   title: string;
   goal: string;
-  /** Custom group prompt; empty means DEFAULT_GROUP_PROMPT. */
+  /** Custom project prompt; empty means DEFAULT_PROJECT_PROMPT. */
   prompt?: string;
   /** Shared working directory for members; isolated worktrees branch from its repository. */
   workspace?: string;

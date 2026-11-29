@@ -48,7 +48,7 @@ export class TopicMirror {
 
   statusChanged(session: Session) {
     if (this.closed || !session.groupId || !FINISHED.has(session.status)) return;
-    if (this.options.store.group(session.groupId)?.kind !== 'topic') return;
+    if (!this.options.store.group(session.groupId)) return;
     clearTimeout(this.timers.get(session.id));
     const timer = setTimeout(() => { this.timers.delete(session.id); void this.collect(session.id); }, this.options.delayMs ?? 1500);
     timer.unref?.();

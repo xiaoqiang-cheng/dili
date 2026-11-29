@@ -1135,15 +1135,6 @@ function claudeSettingsInput(value: unknown): NativeSettings | undefined {
   if (!(info('claude').capabilities.permissionModes ?? []).includes(mode)) fail('当前 Claude CLI 不支持该权限模式，请重新检测后端');
   return { permission: mode };
 }
-/** A new member reads the group rules once and (by default) greets the group.
- * Delivery failures leave the briefing pending in the group; joining still succeeds. */
-async function briefNewMember(member: Session, value: unknown) {
-  if (value === false || value === 'none') return;
-  const delivery = store.addJoinBriefing(member.groupId!, member.id, value !== 'silent');
-  broadcast();
-  if (demo) return;
-  await deliverNow(delivery.id, { autoStart: true }).catch(() => {});
-}
 /** Where a new or forked group member works: the group workspace, a directory
  * the user picked (or the fork source's), or an isolated worktree of the group repository. */
 async function memberPlacement(targetGroup: string | null, value: unknown, member: string, chosen?: string): Promise<{ cwd: string; worktree?: MemberWorktree }> {
@@ -1175,7 +1166,6 @@ async function createContact(body: Record<string, unknown>): Promise<Session> {
   if (id === 'dsh' && wantedMode === 'auto') fail('DeepSeek Harness 没有原生 Auto 权限预设，请使用原生默认权限');
   const item = store.addSession({ backend: id, title, cwd: placed.cwd, ...(placed.worktree ? { worktree: placed.worktree } : {}), groupId: targetGroup, executionMode: wantedMode, ...(nativeSettings ? { nativeSettings } : {}) });
   store.activity(item.id, 'create', `创建了 ${item.title}`); broadcast();
-  if (item.groupId) await briefNewMember(item, req.body.briefing);
   return session(item.id);
 }
 app.patch('/api/sessions/:id', async (req, res) => {
@@ -1193,7 +1183,7 @@ app.patch('/api/sessions/:id', async (req, res) => {
     if (req.body.groupId === null) patch.groupId = null;
     else {
       const target = store.group(text(req.body.groupId, '项目'));
-      if (!target || target.kind !== 'topic') fail('只能归入项目', 404);
+      if (!target) fail('项目不存在', 404);
       if (target.archived) fail('请先恢复归档的项目', 409);
       if (item.groupId && item.groupId !== target.id) fail('会话已属于其他群组，请先移出', 409);
       patch.groupId = target.id;
@@ -1315,7 +1305,6 @@ async function forkContact(parentId: string, body: Record<string, unknown>): Pro
   } catch (error) { if (placed.worktree) await removeWorktree(placed.worktree).catch(() => {}); throw error; }
   if (placed.worktree) child = store.updateSession(child.id, { worktree: placed.worktree });
   store.activity(child.id, 'fork', `从 ${parent.title} 分叉为 ${child.title}`); broadcast();
-  if (child.groupId) await briefNewMember(child, req.body.briefing);
   return session(child.id);
 }
 
@@ -1661,26 +1650,24 @@ app.post('/api/sessions/:id/worktree/remove', async (req, res) => {
   store.activity(item.id, 'worktree', `已清理工作树，保留分支 ${worktree.branch}`); broadcast(); res.json(updated);
 });
 app.post('/api/groups', (req, res) => {
-  if (req.body.kind !== undefined && req.body.kind !== 'topic') fail('群组类型无效');
-  const topic = req.body.kind === 'topic';
-  const created = store.addGroup(text(req.body.title, topic ? '话题标题' : '群组名称'), text(req.body.goal ?? '', topic ? '话题内容' : '共同目标', topic ? 30_000 : 4000, false), topic ? 'topic' : undefined);
-  const prompt = text(req.body.prompt ?? '', '群 prompt', 8000, false);
+  const created = store.addGroup(text(req.body.title, '项目名称'), text(req.body.goal ?? '', '项目说明', 30_000, false));
+  const prompt = text(req.body.prompt ?? '', '项目 prompt', 8000, false);
   const workspace = req.body.workspace ? directory(req.body.workspace) : undefined;
   const group = prompt || workspace ? store.updateGroup(created.id, { ...(prompt ? { prompt } : {}), ...(workspace ? { workspace } : {}) }) : created;
   // A project adopts the loose sessions already working in its directory.
-  const adopted = topic && workspace ? store.attachSessionsUnder(group.id, workspace) : 0;
-  store.activity(null, 'group', topic ? `创建了项目 ${group.title}${adopted ? `，归入 ${adopted} 个会话` : ''}` : `创建了群组 ${group.title}`); broadcast(); res.status(201).json(group);
+  const adopted = workspace ? store.attachSessionsUnder(group.id, workspace) : 0;
+  store.activity(null, 'group', `创建了项目 ${group.title}${adopted ? `，归入 ${adopted} 个会话` : ''}`); broadcast(); res.status(201).json(group);
 });
 app.patch('/api/groups/:id', (req, res) => {
   const patch: { title?: string; goal?: string; prompt?: string; workspace?: string; pinned?: boolean; archived?: boolean } = {};
-  if ('title' in req.body) patch.title = text(req.body.title, '群组名称');
-  if ('goal' in req.body) patch.goal = text(req.body.goal, '共同目标', store.group(String(req.params.id))?.kind === 'topic' ? 30_000 : 4000, false);
-  if ('prompt' in req.body) patch.prompt = text(req.body.prompt ?? '', '群 prompt', 8000, false);
+  if ('title' in req.body) patch.title = text(req.body.title, '项目名称');
+  if ('goal' in req.body) patch.goal = text(req.body.goal, '项目说明', 30_000, false);
+  if ('prompt' in req.body) patch.prompt = text(req.body.prompt ?? '', '项目 prompt', 8000, false);
   if ('workspace' in req.body) patch.workspace = req.body.workspace ? directory(req.body.workspace) : '';
   if ('pinned' in req.body) { if (typeof req.body.pinned !== 'boolean') fail('无效的布尔值'); patch.pinned = req.body.pinned; }
   if ('archived' in req.body) { if (typeof req.body.archived !== 'boolean') fail('无效的布尔值'); patch.archived = req.body.archived; }
   const group = store.updateGroup(String(req.params.id), patch);
-  if (group.kind === 'topic' && patch.workspace) store.attachSessionsUnder(group.id, patch.workspace);
+  if (patch.workspace) store.attachSessionsUnder(group.id, patch.workspace);
   broadcast(); res.json(group);
 });
 app.post('/api/groups/:id/directories', async (req, res) => {
@@ -1770,8 +1757,8 @@ app.post('/api/groups/:id/messages', async (req, res) => {
   const messageText = text(req.body.text ?? '', '消息', 30_000, !images.length);
   const message = store.addMessage({ groupId: id, kind, text: messageText, ...(images.length ? { attachments: images } : {}), recipientIds: ids, senderId, senderName: principal.kind === 'share' ? principal.name : senderId ? session(senderId).title : '你', sourceMessageId, ...(references.length ? { references } : {}) });
   broadcast();
-  // In a topic, a message that names nobody is for the coordinator.
-  if (principal.kind === 'owner' && kind === 'note' && !ids.length && !senderId && store.group(id)?.kind === 'topic' && messageText.trim()) coordinator.trigger(id, { type: 'message', messageId: message.id });
+  // A message that names nobody is for the project's coordinator.
+  if (principal.kind === 'owner' && kind === 'note' && !ids.length && !senderId && messageText.trim()) coordinator.trigger(id, { type: 'message', messageId: message.id });
   // @-assignment sends immediately. Each recipient is independent: a failure
   // leaves that delivery pending or awaiting confirmation, never retried here.
   const errors: { sessionId: string; error: string }[] = [];

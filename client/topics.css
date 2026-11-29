@@ -66,20 +66,15 @@
 .topic-channel-view .mine .message-recipients button { color: var(--accent); }
 .topic-channel-view .group-message.failed .bubble { padding: 6px 10px; border-radius: 6px; }
 .topic-channel-view .group-message.pending .bubble { padding-left: 10px; border: 0; border-left: 2px dashed var(--line-strong); }
-.topic-channel-view .message-actions { position: absolute; top: -12px; right: 16px; display: flex; gap: 2px; padding: 2px 4px; border-radius: 8px; background: var(--bg); box-shadow: 0 1px 6px #0002; opacity: 0; pointer-events: none; }
+.topic-channel-view .message-actions { display: flex; flex-wrap: wrap; gap: 2px 8px; padding: 2px 0 0; opacity: 0; }
 .topic-channel-view .group-message { position: relative; }
-.topic-channel-view .group-message:hover .message-actions, .topic-channel-view .group-message:focus-within .message-actions { opacity: 1; pointer-events: auto; }
-@media (pointer: coarse) { .topic-channel-view .message-actions { position: static; box-shadow: none; padding: 0; opacity: 1; pointer-events: auto; background: none; } }
+.topic-channel-view .group-message:hover .message-actions, .topic-channel-view .group-message:focus-within .message-actions { opacity: 1; }
+@media (pointer: coarse) { .topic-channel-view .message-actions { opacity: 1; } }
 .topic-channel-view .delivery-list { min-width: 0; max-width: 520px; }
 .topic-delivery { display: grid; gap: 4px; margin-top: 2px; }
 .topic-delivery-summary { justify-self: start; font-size: 11.5px; color: var(--faint); }
 .topic-delivery-working { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; color: var(--accent); }
 .topic-delivery-working i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; animation: topic-pulse 1.4s ease-in-out infinite; }
-.topic-opening-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 20px 6px; padding: 8px 12px; border-radius: 8px; background: var(--subtle); color: var(--muted); font-size: 12.5px; }
-.topic-opening-row > svg { color: var(--accent); }
-.topic-opening-row strong { color: var(--text); }
-.topic-opening-row time { margin-left: auto; color: var(--faint); font-size: 11.5px; }
-.topic-opening-row .topic-delivery { flex-basis: 100%; }
 .message-via { margin-left: 6px; font-size: 11.5px; }
 .mention-menu .mention-fork { margin-left: auto; font-size: 11px; opacity: .75; }
 
@@ -161,3 +156,6 @@
 .topic-fold:hover { background: var(--hover); color: var(--text); }
 .topic-project > .topic-channel-main { height: 30px; padding-bottom: 0; }
 .topic-project .topic-channel-members { margin: 2px 0 6px 22px !important; }
+.topic-scratch .topic-assign { width: 24px; height: 24px; opacity: 0; }
+.topic-session-row:hover .topic-assign, .topic-session-row:focus-within .topic-assign { opacity: 1; }
+@media (pointer: coarse) { .topic-scratch .topic-assign { opacity: 1; } }

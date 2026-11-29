@@ -53,7 +53,7 @@ export class Coordinator {
   /** Answers in the topic. Triggers arriving while a run is in progress are
    * batched into the next run instead of queuing one run each. */
   trigger(groupId: string, trigger: CoordinatorTrigger): void {
-    if (this.closed || this.options.store.group(groupId)?.kind !== 'topic') return;
+    if (this.closed || !this.options.store.group(groupId)) return;
     const queue = this.queues.get(groupId);
     if (queue) { queue.pending.push(trigger); return; }
     const entry = { pending: [] as CoordinatorTrigger[], running: Promise.resolve() };
@@ -74,7 +74,7 @@ export class Coordinator {
   repliesChanged() {
     const { store } = this.options;
     for (const topic of store.groups()) {
-      if (topic.kind !== 'topic' || topic.archived) continue;
+      if (topic.archived) continue;
       const rows = store.db.prepare("SELECT data FROM messages WHERE json_extract(data, '$.groupId') = ? AND json_extract(data, '$.awaitSummary') = 1").all(topic.id).map(row => JSON.parse(String(row.data)) as GroupMessage);
       for (const task of rows) {
         const deliveries = store.deliveries().filter(item => item.messageId === task.id && item.status !== 'cancelled');
@@ -176,7 +176,7 @@ export class Coordinator {
       }
       case 'list_topics': {
         const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : '';
-        const topics = store.groups().filter(item => item.kind === 'topic' && !item.archived && item.id !== groupId && (!query || `${item.title} ${item.goal} ${item.lastMessage?.text ?? ''}`.toLowerCase().includes(query)));
+        const topics = store.groups().filter(item => !item.archived && item.id !== groupId && (!query || `${item.title} ${item.goal} ${item.lastMessage?.text ?? ''}`.toLowerCase().includes(query)));
         return json(topics.slice(0, 30).map(item => ({ id: item.id, title: item.title, participants: store.sessions().filter(member => member.groupId === item.id && !member.archived).map(member => member.title), last: item.lastMessage ? `${item.lastMessage.senderName}：${clip(item.lastMessage.text, 120)}` : null })));
       }
       case 'list_contacts': {

@@ -69,7 +69,7 @@ test('dispatching delivers a coordinator task, and settled replies trigger one s
   const task = store.groupDetail(topic.id).messages.find(item => item.kind === 'task')!;
   assert.deepEqual([task.agent, task.senderName, task.recipientIds, task.awaitSummary], ['coordinator', '嘀哩', [ids.member], true]);
   assert.equal(delivered.length, 1);
-  assert.match(store.delivery(delivered[0]!)!.text, /^【话题】/);
+  assert.match(store.delivery(delivered[0]!)!.text, /^【项目】/);
   // Not settled yet: no summary.
   coordinator.repliesChanged(); await coordinator.idle(topic.id);
   assert.equal(model.calls.length, 2);

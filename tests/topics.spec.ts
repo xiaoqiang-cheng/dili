@@ -13,7 +13,8 @@ async function seedTopic(request: APIRequestContext, title: string) {
   const workspace = mkdtempSync(join(tmpdir(), 'dili-project-'));
   const topic = await (await request.post('/api/groups', { data: { kind: 'topic', title, goal: '原帖：要讨论的事', workspace }, headers })).json() as Group;
   expect(topic.id, 'the project was created').toBeTruthy();
-  const source = state.sessions.find(session => session.nativeSessionId && !session.groupId && !session.archived)!;
+  const source = state.sessions.find(session => session.nativeSessionId && !session.archived)!;
+  expect(source, 'a demo contact to fork').toBeTruthy();
   const response = await request.post(`/api/sessions/${source.id}/fork`, { data: { title: `${title} 参与者`, groupId: topic.id, placement: 'directory', briefing: 'none' }, headers });
   expect(response.ok(), 'fork a demo contact into the topic').toBeTruthy();
   const member = await response.json() as Session;
@@ -38,13 +39,16 @@ test('projects form a tree with their sessions, loose sessions can be assigned, 
   const loose = await (await request.post('/api/sessions', { data: { backend: 'codex', title: `散会话-${Date.now()}`, cwd: member.cwd }, headers })).json() as Session;
   const scratch = page.locator('.topic-scratch');
   await expect(scratch.locator('.topic-session-row', { hasText: loose.title })).toBeVisible();
-  await scratch.locator('.topic-session-row', { hasText: loose.title }).locator('select').selectOption(topic.id);
+  const looseRow = scratch.locator('.topic-session-row', { hasText: loose.title });
+  await looseRow.getByRole('button', { name: '归入项目…' }).click();
+  await looseRow.locator('select').selectOption(topic.id);
   await expect(channel.locator('.topic-session-row', { hasText: loose.title })).toBeVisible();
   await expect(scratch.locator('.topic-session-row', { hasText: loose.title })).toHaveCount(0);
   await channel.locator('.topic-channel-main').click();
   await expect(page).toHaveURL(new RegExp(`#/topics/${topic.id}$`));
   const view = page.locator('.topic-channel-view');
-  await expect(view.locator('.topic-opening-row')).toContainText('创建了项目');
+  // The first message is an ordinary row; the description lives behind the pin button.
+  await expect(view.locator('.group-message').first()).toContainText('原帖：要讨论的事');
   // One sender within five minutes: the second note continues the first.
   await expect(view.locator('.group-message.continued')).toHaveCount(1);
   // Flat flow: my messages are left aligned like everyone else's.
@@ -69,8 +73,8 @@ test('a topic message that names nobody is answered by 嘀哩; without a model i
   await page.goto(`/#/topics/${topic.id}`);
   const view = page.locator('.topic-channel-view');
   await expect(view.locator('.group-message.mine').first()).toBeVisible();
-  await view.getByRole('textbox', { name: '回复话题' }).fill('嘀哩，现在进展如何？');
-  await view.getByRole('textbox', { name: '回复话题' }).press('Enter');
+  await view.getByRole('textbox', { name: '项目消息' }).fill('嘀哩，现在进展如何？');
+  await view.getByRole('textbox', { name: '项目消息' }).press('Enter');
   const answer = view.locator('.group-message.coordinator').last();
   await expect(answer).toContainText('嘀哩');
   await expect(answer).toContainText('配置 API');

@@ -30,6 +30,8 @@ export function TopicList({ topics, sessions, activeId, showArchived, setShowArc
   open: (id: string) => void; openSession: (session: Session) => void; publish: () => void; pin: (topic: Group) => void; archive: (topic: Group) => void; assign: (session: Session, topicId: string) => void;
 }) {
   const [folded, setFolded] = useState(readFolded);
+  // Only the row being assigned renders its project menu: a long loose list stays light.
+  const [assigning, setAssigning] = useState<string | null>(null);
   const toggle = (key: string) => setFolded(current => {
     const next = new Set(current);
     if (next.has(key)) next.delete(key); else next.add(key);
@@ -90,7 +92,9 @@ export function TopicList({ topics, sessions, activeId, showArchived, setShowArc
         <button className="topic-category-head" aria-expanded={!folded.has('scratch')} onClick={() => toggle('scratch')}>{folded.has('scratch') ? <ChevronRight size={12} /> : <ChevronDown size={12} />}<span>{t('topic.scratch')} · {scratch.length}</span></button>
         {!folded.has('scratch') && <><p>{t('topic.scratchNote')}</p><ul className="topic-channel-members">{scratch.map(session => <li key={session.id} className="topic-session-row">
           <button onClick={() => openSession(session)} title={session.cwd}><BackendAvatar backend={session.backend} small /><span className="topic-channel-member-name">{session.title}</span>{sessionState(session) !== 'idle' && <i className={`topic-session-state ${sessionState(session)}`} />}</button>
-          {projects.length > 0 && <select aria-label={t('topic.assign')} value="" onChange={event => { if (event.target.value) assign(session, event.target.value); }}><option value="">{t('topic.assign')}</option>{projects.map(project => <option key={project.id} value={project.id}>{project.title}</option>)}</select>}
+          {projects.length > 0 && (assigning === session.id
+            ? <select autoFocus aria-label={t('topic.assign')} value="" onBlur={() => setAssigning(null)} onChange={event => { if (event.target.value) assign(session, event.target.value); setAssigning(null); }}><option value="">{t('topic.assign')}</option>{projects.map(project => <option key={project.id} value={project.id}>{project.title}</option>)}</select>
+            : <button className="icon-button topic-assign" aria-label={t('topic.assign')} title={t('topic.assign')} onClick={() => setAssigning(session.id)}><FolderKanban size={13} /></button>)}
         </li>)}</ul></>}
       </section>}
     </nav> : <div className="topic-empty">{needle ? <><Search size={24} /><p>{t('topic.noMatch')}</p></> : showArchived ? <p>{t('topic.noArchived')}</p> : <><FolderKanban size={28} /><h3>{t('topic.firstTitle')}</h3><p>{t('topic.firstNote')}</p><button className="button primary small-button" onClick={publish}><Plus size={14} />{t('topic.publish')}</button></>}</div>}

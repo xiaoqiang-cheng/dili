@@ -8,7 +8,7 @@ import { TopicMirror, directTurns } from './topic-mirror.ts';
 
 const turns = (...items: [string, 'user' | 'assistant', string, string?][]): ConversationTranscript => ({ truncated: false, messages: items.map(([id, role, text, createdAt]) => ({ id, role, text, ...(createdAt ? { createdAt } : {}) })) });
 
-test('a topic message reaches participants as a topic, with the opening post for late joiners', t => {
+test('a project message reaches its sessions with the project header, and late joiners get the description', t => {
   const store = new Store(':memory:');
   t.after(() => store.close());
   const topic = store.addGroup('登录页改版', '原帖正文', 'topic');
@@ -16,30 +16,27 @@ test('a topic message reaches participants as a topic, with the opening post for
   const early = store.addSession({ backend: 'codex', title: '设计', cwd: '/a', groupId: topic.id });
   store.addMessage({ groupId: topic.id, senderId: null, senderName: '你', kind: 'task', text: '先出两个方案', recipientIds: [early.id] });
   const first = store.deliveries()[0]!;
-  assert.match(first.text, /^【话题】任务编号：T-[0-9a-f]+ · 话题「登录页改版」/);
-  assert.match(first.text, /## 话题说明[\s\S]*参与者「设计」/);
-  assert.match(first.text, /## 话题消息\n\n先出两个方案$/);
+  assert.match(first.text, /^【项目】任务编号：T-[0-9a-f]+ · 项目「登录页改版」/);
+  assert.match(first.text, /## 项目说明[\s\S]*会话「设计」/);
+  assert.match(first.text, /## 项目消息\n\n先出两个方案$/);
   // Participants keep their own directories: no shared-workspace warning.
   assert.doesNotMatch(first.text, /群工作区/);
   // The opening post itself is not repeated as background.
-  assert.doesNotMatch(first.text, /话题至今的讨论/);
+  assert.doesNotMatch(first.text, /项目至今的讨论/);
   store.addReply(first.id, { text: '方案 A 与 B' });
   const late = store.addSession({ backend: 'claude', title: '前端', cwd: '/b', groupId: topic.id });
   store.addMessage({ groupId: topic.id, senderId: null, senderName: '你', kind: 'task', text: '按方案 A 实现', recipientIds: [late.id] });
   const second = store.deliveries().find(item => item.sessionId === late.id)!;
-  assert.match(second.text, /## 话题至今的讨论[\s\S]*你（原帖）\n先出两个方案[\s\S]*### 设计\n方案 A 与 B/);
-  // Ordinary groups keep their wording.
-  const group = store.addGroup('G', '目标');
-  const member = store.addSession({ backend: 'codex', title: 'M', cwd: '/c', groupId: group.id });
-  store.addMessage({ groupId: group.id, senderId: null, senderName: '你', kind: 'task', text: 'x', recipientIds: [member.id] });
-  assert.match(store.deliveries().at(-1)!.text, /^【群聊任务】/);
+  assert.match(second.text, /## 项目至今的讨论[\s\S]*你（原帖）\n先出两个方案[\s\S]*### 设计\n方案 A 与 B/);
+  // Every group is a project, whatever it was created as.
+  assert.equal(store.addGroup('G', '目标').kind, 'topic');
 });
 
 test('direct turns skip fork history, topic tasks and agent-started turns', () => {
   const tag = 'T-abc123';
   const transcript = turns(
     ['old', 'user', '分叉前的私聊'], ['old-a', 'assistant', '旧回答'],
-    ['task', 'user', `【话题】${taskTagLine(tag)}\n\n话题消息`], ['task-a', 'assistant', '话题回答'],
+    ['task', 'user', `【项目】${taskTagLine(tag)}\n\n项目消息`], ['task-a', 'assistant', '话题回答'],
     ['mine', 'user', '直接在会话里问'], ['mine-a1', 'assistant', '中间进度'], ['auto', 'user', '<task-notification>done</task-notification>'], ['mine-a2', 'assistant', '最终回答'],
     ['next', 'user', '还在想'],
   );
@@ -74,9 +71,8 @@ test('turns typed in a participant session appear in the topic once and settle',
   messages = store.groupDetail(topic.id).messages.filter(item => item.via === member.id);
   assert.equal(messages.length, 2);
   assert.equal(messages[1]!.text, '定稿'); assert.ok(messages[1]!.closedAt);
-  // Group members are never mirrored.
-  const group = store.addGroup('G', '');
-  const other = store.addSession({ backend: 'codex', title: 'B', cwd: '/b', groupId: group.id, status: 'waiting_input' });
+  // Sessions outside any project are never mirrored.
+  const other = store.addSession({ backend: 'codex', title: 'B', cwd: '/b', status: 'waiting_input' });
   mirror.statusChanged(other); await delay(30);
-  assert.equal(store.groupDetail(group.id).messages.length, 0);
+  assert.equal(store.groupDetail(topic.id).messages.filter(item => item.via === other.id).length, 0);
 });

@@ -9,8 +9,8 @@ test('group share entry, live collaboration, read-only access and revocation', a
   const memberResponse = await request.post('/api/sessions', { headers, data: { backend: 'codex', title: '协作成员', cwd: process.cwd(), groupId: group.id, briefing: 'silent' } });
   expect(memberResponse.ok()).toBeTruthy();
   await page.goto(`/#/groups/${group.id}`);
-  await page.getByRole('button', { name: '分享群聊', exact: true }).click();
-  await expect(page.getByRole('dialog', { name: '分享群聊', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '分享项目', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: '分享项目', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '协作', exact: true }).click();
   await page.getByRole('button', { name: '生成并复制链接' }).click();
   const url = await page.locator('.share-created code').textContent();

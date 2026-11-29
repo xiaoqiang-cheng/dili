@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CONTACT_RENDER_STEP, buildContacts, compareContacts, contactTier, visibleContacts, type ContactEntry } from './contact-order.ts';
-import type { Group, Session } from '../shared/types.ts';
+import type { Session } from '../shared/types.ts';
 
 const iso = (hoursAgo: number) => new Date(Date.UTC(2026, 9, 31, 12 - hoursAgo)).toISOString();
 
@@ -14,12 +14,8 @@ function session(id: string, overrides: Partial<Session> = {}): Session {
   };
 }
 
-function group(id: string, overrides: Partial<Group> = {}): Group {
-  return { id, title: id, goal: '', createdAt: iso(24), updatedAt: iso(1), ...overrides };
-}
-
-const query = (sessions: Session[], groups: Group[] = [], overrides: Partial<Parameters<typeof buildContacts>[0]> = {}) => ({
-  sessions, groups, mode: 'contacts' as const, backend: 'all' as const, status: 'all' as const, query: '', sort: 'input' as const, ...overrides,
+const query = (sessions: Session[], overrides: Partial<Parameters<typeof buildContacts>[0]> = {}) => ({
+  sessions, mode: 'contacts' as const, backend: 'all' as const, status: 'all' as const, query: '', sort: 'input' as const, ...overrides,
 });
 
 test('tiers follow pinned, reminder, running, waiting, rest', () => {
@@ -36,41 +32,20 @@ test('tiers follow pinned, reminder, running, waiting, rest', () => {
 
 test('pinned entries stay first regardless of sort', () => {
   const sessions = [session('b', { pinned: true }), session('a'), session('c')].map(item => ({ ...item, lastUserInputAt: item.id === 'a' ? iso(0) : iso(5) }));
-  const sorted = buildContacts(query(sessions, [], { sort: 'input' }));
+  const sorted = buildContacts(query(sessions, { sort: 'input' }));
   assert.equal(sorted[0].id, 'b');
 });
 
-test('groups are tiered by pinned, unread and running members', () => {
-  const members = [session('m', { groupId: 'g-run', status: 'running', running: true })];
-  const entries: ContactEntry[] = [
-    { kind: 'group', id: 'g-idle', group: group('g-idle'), members: [] },
-    { kind: 'group', id: 'g-run', group: group('g-run'), members },
-    { kind: 'group', id: 'g-unread', group: group('g-unread', { unread: 1 }), members: [] },
-    { kind: 'group', id: 'g-pin', group: group('g-pin', { pinned: true }), members: [] },
-  ];
-  assert.deepEqual(entries.map(contactTier), [4, 2, 1, 0]);
-});
-
-test('group members with approvals raise group attention even without unread messages', () => {
-  const members = [session('m', { groupId: 'g', status: 'waiting_approval', unread: 1 })];
-  const [entry] = buildContacts(query(members, [group('g')]));
-  assert.equal(entry.kind, 'group');
-  assert.equal(contactTier(entry), 1);
-});
-
-test('archive mode shows only archived sessions and groups', () => {
+test('archive mode shows only archived sessions', () => {
   const sessions = [session('live'), session('old', { archived: true })];
-  const groups = [group('g-live'), group('g-old', { archived: true })];
-  assert.deepEqual(buildContacts(query(sessions, groups)).map(entry => entry.id), ['g-live', 'live']);
-  assert.deepEqual(buildContacts(query(sessions, groups, { mode: 'archive' })).map(entry => entry.id).sort(), ['g-old', 'old']);
+  assert.deepEqual(buildContacts(query(sessions)).map(entry => entry.id), ['live']);
+  assert.deepEqual(buildContacts(query(sessions, { mode: 'archive' })).map(entry => entry.id), ['old']);
 });
 
-test('contact mode hides group members, attention mode shows only reminders', () => {
-  const members = [session('member', { groupId: 'g', status: 'running', running: true }), session('red', { status: 'error', unread: 1 })];
-  const contacts = buildContacts(query(members, [group('g', { unread: 0 })]));
-  assert.ok(contacts.some(entry => entry.id === 'member') === false);
-  const attentionList = buildContacts(query(members, [group('g')], { mode: 'attention' }));
-  assert.deepEqual(attentionList.map(entry => entry.id), ['red']);
+test('project sessions are ordinary contacts; attention mode shows only reminders', () => {
+  const sessions = [session('member', { groupId: 'p', status: 'running', running: true }), session('red', { status: 'error', unread: 1 })];
+  assert.deepEqual(buildContacts(query(sessions)).map(entry => entry.id), ['red', 'member']);
+  assert.deepEqual(buildContacts(query(sessions, { mode: 'attention' })).map(entry => entry.id), ['red']);
 });
 
 test('filters by backend, status and query', () => {
@@ -78,10 +53,10 @@ test('filters by backend, status and query', () => {
     session('claude', { backend: 'claude', title: '登录实现', lastUserInput: '修复 iOS 键盘' }),
     session('codex', { backend: 'codex', title: '审查方案', cwd: '/work/review' }),
   ];
-  assert.deepEqual(buildContacts(query(sessions, [], { backend: 'claude' })).map(entry => entry.id), ['claude']);
-  assert.deepEqual(buildContacts(query(sessions, [], { query: 'iOS' })).map(entry => entry.id), ['claude']);
-  assert.deepEqual(buildContacts(query(sessions, [], { query: 'Review' })).map(entry => entry.id), ['codex']);
-  assert.deepEqual(buildContacts(query(sessions, [], { status: 'unread' })).map(entry => entry.id), []);
+  assert.deepEqual(buildContacts(query(sessions, { backend: 'claude' })).map(entry => entry.id), ['claude']);
+  assert.deepEqual(buildContacts(query(sessions, { query: 'iOS' })).map(entry => entry.id), ['claude']);
+  assert.deepEqual(buildContacts(query(sessions, { query: 'Review' })).map(entry => entry.id), ['codex']);
+  assert.deepEqual(buildContacts(query(sessions, { status: 'unread' })).map(entry => entry.id), []);
 });
 
 test('sort modes order by input, creation and natural name', () => {
@@ -90,9 +65,9 @@ test('sort modes order by input, creation and natural name', () => {
     session('b', { title: '任务 2', createdAt: iso(2), lastUserInputAt: iso(1) }),
     session('c', { title: '任务 1', createdAt: iso(1) }),
   ];
-  assert.deepEqual(buildContacts(query(sessions, [], { sort: 'input' })).map(entry => entry.id), ['b', 'a', 'c']);
-  assert.deepEqual(buildContacts(query(sessions, [], { sort: 'created' })).map(entry => entry.id), ['c', 'b', 'a']);
-  assert.deepEqual(buildContacts(query(sessions, [], { sort: 'name' })).map(entry => entry.id), ['c', 'b', 'a']);
+  assert.deepEqual(buildContacts(query(sessions, { sort: 'input' })).map(entry => entry.id), ['b', 'a', 'c']);
+  assert.deepEqual(buildContacts(query(sessions, { sort: 'created' })).map(entry => entry.id), ['c', 'b', 'a']);
+  assert.deepEqual(buildContacts(query(sessions, { sort: 'name' })).map(entry => entry.id), ['c', 'b', 'a']);
 });
 
 test('visibleContacts renders a bounded first page', () => {
@@ -112,10 +87,3 @@ test('compareContacts is a total order and breaks ties deterministically', () =>
   assert.equal(Math.sign(compareContacts(a, b, 'input')) + Math.sign(compareContacts(b, a, 'input')), 0);
 });
 
-test('topics stay off the contact list while their participants remain contacts', () => {
-  const topic = group('t', { kind: 'topic' });
-  const chat = group('g');
-  const sessions = [session('in-topic', { groupId: 't' }), session('in-group', { groupId: 'g' }), session('solo')];
-  const entries = buildContacts(query(sessions, [topic, chat]));
-  assert.deepEqual(entries.map(entry => entry.id).sort(), ['g', 'in-topic', 'solo']);
-});

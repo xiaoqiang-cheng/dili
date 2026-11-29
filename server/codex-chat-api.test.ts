@@ -660,60 +660,51 @@ test('Claude contact settings align graphical and terminal executors, including 
   assert.deepEqual(fork.nativeSettings, { permission: 'dontAsk', model: 'fixture-alternative', effort: 'max' });
 });
 
-test('members get the rules once on join and greet; tasks carry a short header; the final answer flows back', { timeout: 60_000 }, async t => {
+test('the first task after joining carries the project rules; later tasks a short header; the final answer flows back', { timeout: 60_000 }, async t => {
   const f = await launch(t), { request, snapshot } = f;
   const group = await request<{ id: string }>('/api/groups', 'POST', { title: '登录协作', goal: '完成登录页' }, 201);
-  const earlier = await request<Session>('/api/sessions', 'POST', { backend: 'claude', title: '老成员', cwd: f.directory, groupId: group.id, briefing: false }, 201);
+  const earlier = await request<Session>('/api/sessions', 'POST', { backend: 'claude', title: '老成员', cwd: f.directory, groupId: group.id }, 201);
   await request(`/api/groups/${group.id}/messages`, 'POST', { kind: 'result', text: '老成员此前完成了接口设计', senderId: earlier.id }, 201);
-  type Message = { id: string; kind: string; senderId: string | null; text: string; sourceMessageId?: string | null; failed?: boolean; pending?: boolean; briefing?: boolean };
+  type Message = { id: string; kind: string; senderId: string | null; text: string; sourceMessageId?: string | null; failed?: boolean; pending?: boolean; briefing?: boolean; via?: string };
   const detail = () => request<{ group: { unread?: number; lastMessage?: { text: string } }; messages: Message[]; deliveries: { status: string; replyMessageId?: string; tag?: string; briefing?: boolean }[] }>(`/api/groups/${group.id}`);
-  const replies = async () => (await detail()).messages.filter(message => message.kind === 'reply' && !message.briefing);
+  // Turns typed in the member's own session are mirrored into the project (via); only project tasks count here.
+  const replies = async () => (await detail()).messages.filter(message => message.kind === 'reply' && !message.briefing && !message.via);
   const sentTexts = async () => (await readFile(join(f.directory, 'claude-calls.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line)).filter(row => row.type === 'user').map(row => row.message.content.map((block: { text?: string }) => block.text ?? '').join(''));
 
-  // Joining starts the member, sends the full briefing once, and the greeting flows back.
+  // Joining sends nothing by itself. The first task carries the full rules and the
+  // project so far; the final answer (not the interim note) flows back.
   const member = await request<Session>('/api/sessions', 'POST', { backend: 'claude', title: '验证员', cwd: f.directory, groupId: group.id }, 201);
-  await until(async () => (await detail()).messages.some(message => message.briefing), 'Join greeting did not flow back');
-  const greeting = (await detail()).messages.find(message => message.briefing)!;
-  assert.equal(greeting.senderId, member.id);
-  assert.equal(greeting.text, '大家好，我是验证员，负责验证。');
-  const briefing = (await sentTexts()).at(-1)!;
-  assert.match(briefing, /^【群聊入群说明】任务编号：T-/);
-  assert.match(briefing, /群聊「登录协作」中的成员「验证员」/);
-  assert.match(briefing, /- 老成员（claude/);
-  assert.match(briefing, /以下是其他成员对他们各自任务的回答，\*\*不是给你的任务，不需要你执行\*\*/);
-  assert.match(briefing, /老成员此前完成了接口设计/);
-  assert.match(briefing, /打个招呼/);
-  await until(async () => !(await snapshot(member.id)).activeTurnId, 'Greeting turn did not finish');
-
-  // A task now carries only a short header, and the final answer (not the interim note) flows back.
+  assert.equal((await detail()).messages.some(message => message.briefing), false);
   const task = await request<{ id: string; deliveryErrors?: unknown }>(`/api/groups/${group.id}/messages`, 'POST', { kind: 'task', text: '检查登录页', recipientIds: [member.id], deliverNow: true }, 201);
   assert.equal(task.deliveryErrors, undefined);
-  await until(async () => (await replies()).length === 1, 'Member reply did not flow back to the group');
+  await until(async () => (await replies()).length === 1, 'Member reply did not flow back to the project');
   let state = await detail();
   const reply = state.messages.filter(message => message.kind === 'reply' && !message.briefing)[0];
   assert.equal(reply.senderId, member.id);
   assert.equal(reply.sourceMessageId, task.id);
   assert.equal(reply.text, '登录页通过验证（独立完成）。', 'Only the final answer is shown, not the interim progress message');
   assert.equal(reply.pending, undefined);
-  const header = (await sentTexts()).at(-1)!;
-  assert.match(header, /^【群聊任务】任务编号：T-[0-9a-f]{6} · 群「登录协作」\n\n## 你的任务\n\n检查登录页$/);
-  assert.doesNotMatch(header, /协作规则/);
+  const first = (await sentTexts()).at(-1)!;
+  assert.match(first, /^【项目】任务编号：T-[0-9a-f]{6} · 项目「登录协作」\n\n## 项目说明\n\n你是项目「登录协作」里的会话「验证员」/);
+  assert.match(first, /## 项目至今的讨论[\s\S]*老成员此前完成了接口设计/);
+  assert.match(first, /## 项目消息\n\n检查登录页$/);
   assert.match(state.group.lastMessage?.text ?? '', /登录页通过验证/);
   await request(`/api/groups/${group.id}/read`, 'POST', {});
   assert.equal((await detail()).group.unread, 0);
 
-  // A private correction is not a group task: it never reaches the group, and it closes the task.
+  // A private correction is not a project task: it is mirrored as the member's own turn, never as a task reply, and it closes the task.
   await request(`/api/sessions/${member.id}/chat/messages`, 'POST', { requestId: randomUUID(), text: '私聊补充' });
   await until(async () => !(await snapshot(member.id)).activeTurnId, 'Private turn did not finish');
   await delay(1500);
   assert.equal((await replies()).length, 1);
 
-  // A quoted answer travels with the next task, and only that.
+  // A quoted answer travels with the next task, and only that; the rules do not repeat.
   await request(`/api/groups/${group.id}/messages`, 'POST', { kind: 'task', text: '基于回答继续', recipientIds: [member.id], references: [reply.id], deliverNow: true }, 201);
   await until(async () => (await replies()).length === 2, 'Second reply did not flow back');
   assert.equal((await replies()).at(-1)!.text, '登录页通过验证（参考了引用）。');
   const second = (await sentTexts()).at(-1)!;
   assert.match(second, /## 引用的回答\n\n### 验证员 的回答\n登录页通过验证（独立完成）。/);
+  assert.doesNotMatch(second, /项目说明/);
   assert.doesNotMatch(second, /私聊补充/);
 
   // Changed group settings resend the full rules once, marked as updated.
@@ -721,10 +712,10 @@ test('members get the rules once on join and greet; tasks carry a short header; 
   await request(`/api/groups/${group.id}/messages`, 'POST', { kind: 'task', text: '再看注册页', recipientIds: [member.id], deliverNow: true }, 201);
   await until(async () => (await replies()).length === 3, 'Third reply did not flow back');
   const updated = (await sentTexts()).at(-1)!;
-  assert.match(updated, /## 群说明（已更新）\n\n你是群聊「登录协作」中的成员「验证员」。群目标：完成登录页与注册页/);
+  assert.match(updated, /## 项目说明\n\n你是项目「登录协作」里的会话「验证员」。项目说明：完成登录页与注册页/);
   await request(`/api/groups/${group.id}/messages`, 'POST', { kind: 'task', text: '最后一项', recipientIds: [member.id], deliverNow: true }, 201);
   await until(async () => (await replies()).length === 4, 'Fourth reply did not flow back');
-  assert.doesNotMatch((await sentTexts()).at(-1)!, /群说明/);
+  assert.match((await sentTexts()).at(-1)!, /^【项目】任务编号：T-[0-9a-f]{6} · 项目「登录协作」\n\n## 项目消息\n\n最后一项$/);
 
   // A turn that fails without an answer is reported in the group once, with the native reason.
   await request(`/api/groups/${group.id}/messages`, 'POST', { kind: 'task', text: 'FAIL-TURN 请处理', recipientIds: [member.id], deliverNow: true }, 201);
@@ -736,7 +727,7 @@ test('members get the rules once on join and greet; tasks carry a short header; 
   await delay(1500);
   assert.equal((await replies()).length, 5, 'A failure is reported once');
 
-  // Leaving the group keeps the contact.
+  // Leaving the project keeps the contact.
   await request(`/api/sessions/${member.id}`, 'PATCH', { groupId: null });
 });
 
@@ -765,7 +756,7 @@ test('group workspace is shared by default; a worktree member branches, merges b
   const texts = (await import('node:sqlite')).DatabaseSync;
   const db = new texts(join(f.directory, 'data', 'sessiondeck.sqlite'), { readOnly: true });
   const text = (sessionId: string) => (db.prepare('SELECT data FROM deliveries').all().map(row => JSON.parse(String(row.data))) as Delivery[]).find(item => item.sessionId === sessionId)!.text;
-  assert.match(text(shared.id), /所有成员共用工作目录/);
+  assert.doesNotMatch(text(shared.id), /工作区：/, 'Sessions in the project directory get no shared-workspace rule');
   assert.match(text(isolated.id), new RegExp(`独立的 Git 工作树中工作.*分支 ${isolated.worktree!.branch.replace(/[/]/g, '\\/')}`));
   db.close();
 
