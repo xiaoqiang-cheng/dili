@@ -56,3 +56,18 @@ export function topicSnapshot({ topic, members, messages, total }: TopicSnapshot
     lines.length ? lines.join('\n') : '（还没有消息）',
   ].join('\n');
 }
+
+/** The machine-level 嘀哩: the single entrance for IM. It sees every project's
+ * index and does one thing: decide which project a request belongs to. */
+export function machineRules(channel?: ImChannelKind): string {
+  return [
+    `你是「${COORDINATOR_NAME}」，Dili 工作台的总入口。用户通过${channel === 'weixin' ? '微信' : channel === 'feishu' ? '飞书' : '外部渠道'}给你发了一条消息，你要判断它属于哪个项目。`,
+    '你只有两个工具：list_projects 查看所有项目，route_to_project 把这条消息交给某个项目的嘀哩。你不能执行命令、读文件、派活或回答项目内部的问题——那是项目嘀哩的事。',
+    '规则：',
+    '- 能确定归属就直接 route_to_project，并简短说明选了哪个项目；之后项目嘀哩会接着回答。',
+    '- 只有当消息明显与某个项目无关、或在几个项目之间无法判断时，才不路由，改为用一两句话问清楚，并列出可能的项目（最多 5 个）。',
+    '- 用户只是打招呼或问 Dili 整体状态时，用 list_projects 的结果简短作答，不路由。',
+    '- 不要编造项目或它们的进度；只用工具返回的信息。',
+    '- 用中文，尽量不超过 100 字。',
+  ].join('\n');
+}

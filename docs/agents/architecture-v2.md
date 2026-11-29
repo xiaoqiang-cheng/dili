@@ -210,7 +210,7 @@ Dili 自带 MCP 服务 `POST /mcp`（Streamable HTTP, JSON-RPC），工具按作
 | 0 | MCP 服务 + 会话令牌注入；只读工具 + `report_done`；路由质量验证脚本 | 任一 Dili 启动的 Claude / Codex 会话能 `dili_list_sessions` / `dili_read_session`；验证脚本在近期真实消息上路由正确率 ≥ 80% |
 | 1 | Project / Worktree 实体，自动归类，树状侧栏，Scratch | 旧数据零丢失，新界面可用 |
 | 2 | `Coordinator(scope)`、项目 bot、提议、时间线；群聊 / 话题退役 | 可直接对项目说话并看到派活与落定 |
-| 3 | Dili bot（只路由）+ IM 接入 | 飞书 / 微信一句话落到项目 |
+| 3 | Dili bot（只路由）+ IM 接入 | **已完成 2026-11-30**：`Coordinator.route` + `ImHub` 未固定聊天按内容分配项目，`/切换` 固定、`/自动` 取消 |
 | 4 | diff 批注回发、项目级分享、自动收起 / 延后 | 2.4、2.5 |
 | 5 | 命令面板、键盘焦点、工具调用折叠、能力分组与灰显、启动参数可编辑、重启芯片 | UI 打磨 |
 

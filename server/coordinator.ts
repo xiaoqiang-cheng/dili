@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { Backend, BackendInfo, ConversationTranscript, GroupMessage, ImChannelKind, Session, TopicProposal } from '../shared/types.ts';
 import type { Store } from './store.ts';
 import { chatCompletion, LlmError, type LlmApi, type LlmMessage, type LlmTool } from './llm.ts';
-import { coordinatorRules, topicSnapshot } from './coordinator-context.ts';
+import { coordinatorRules, machineRules, topicSnapshot } from './coordinator-context.ts';
 
 /** Default model for the coordinator; the key and URL come from the user's
  * managed dsh/Pi API configuration. */
@@ -32,6 +32,14 @@ export interface CoordinatorOptions {
 const clip = (text: string, max = TOOL_RESULT) => text.length > max ? `${text.slice(0, max)}…（已截断）` : text;
 const json = (value: unknown) => clip(JSON.stringify(value, null, 1));
 const proposalId = () => `P-${randomBytes(2).toString('hex')}`;
+
+/** What an IM message got routed to; `reply` is what 嘀哩 says back in IM. */
+export interface RouteResult { projectId: string | null; reply: string }
+
+const MACHINE_TOOLS: LlmTool[] = [
+  { name: 'list_projects', description: '列出所有项目：id、名称、目录、会话数、正在工作的会话、最近一条消息。', parameters: { type: 'object', properties: {}, additionalProperties: false } },
+  { name: 'route_to_project', description: '把用户这条消息交给某个项目的嘀哩处理。只能调用一次。', parameters: { type: 'object', properties: { project_id: { type: 'string' }, note: { type: 'string', description: '给用户的一句说明，例如“交给「Dili 工作台」处理”' } }, required: ['project_id'] } },
+];
 
 const TOOLS: LlmTool[] = [
   { name: 'read_messages', description: '读取当前项目更早的消息（每条截断到 600 字）。before 为消息编号 n（[#n]），返回它之前的消息。', parameters: { type: 'object', properties: { before: { type: 'integer', description: '只返回编号小于它的消息' }, limit: { type: 'integer', description: '条数，默认 20，最多 40' } } } },
@@ -66,6 +74,50 @@ export class Coordinator {
       }
       this.queues.delete(groupId);
     })();
+  }
+  /** The machine-level 嘀哩 decides which project an IM message belongs to.
+   * The message is posted into that project (as the user) and the project's
+   * 嘀哩 is triggered; the caller forwards `reply` to IM. Without a model the
+   * caller falls back to a pinned project, so IM keeps working. */
+  async route(text: string, channel: ImChannelKind): Promise<RouteResult | null> {
+    const { store } = this.options;
+    const configured = await this.options.api().catch(() => null);
+    if (!configured || this.closed) return null;
+    const api: LlmApi = { baseUrl: configured.baseUrl, apiKey: configured.apiKey, model: this.options.model ?? COORDINATOR_MODEL };
+    const projects = () => store.groups().filter(item => !item.archived).map(item => {
+      const members = this.members(item.id);
+      return { id: item.id, title: item.title, directory: item.workspace ?? '', sessions: members.length, working: members.filter(member => member.status === 'running').map(member => member.title), last: item.lastMessage ? `${item.lastMessage.senderName}：${clip(item.lastMessage.text, 120)}` : '' };
+    });
+    const messages: LlmMessage[] = [
+      { role: 'system', content: machineRules(channel) },
+      { role: 'user', content: `## 项目\n${json(projects())}\n\n## 用户的消息\n${clip(text, 4000)}` },
+    ];
+    let routed: string | null = null, note = '';
+    try {
+      for (let step = 0; step < 4; step++) {
+        const reply = await chatCompletion(api, { messages, tools: MACHINE_TOOLS }, this.options.fetcher);
+        if (!reply.toolCalls.length) return { projectId: routed, reply: reply.content.trim() || note || (routed ? '已交给项目处理。' : '嘀哩没有生成回复。') };
+        messages.push({ role: 'assistant', content: reply.content, tool_calls: reply.toolCalls.map(call => ({ id: call.id, type: 'function', function: { name: call.name, arguments: call.arguments } })) });
+        for (const call of reply.toolCalls) {
+          let result: string;
+          try {
+            const args = JSON.parse(call.arguments || '{}') as Record<string, unknown>;
+            if (call.name === 'list_projects') result = json(projects());
+            else if (call.name === 'route_to_project') {
+              const target = typeof args.project_id === 'string' ? store.group(args.project_id) : undefined;
+              if (!target || target.archived) result = '项目 id 无效，用 list_projects 里的 id';
+              else if (routed) result = '这条消息已经路由过了';
+              else { routed = target.id; note = typeof args.note === 'string' && args.note.trim() ? args.note.trim() : `已交给「${target.title}」处理。`; result = `已交给「${target.title}」`; }
+            } else result = `未知工具：${call.name}`;
+          } catch (cause) { result = `错误：${cause instanceof Error ? cause.message : '工具调用失败'}`; }
+          messages.push({ role: 'tool', tool_call_id: call.id, content: result });
+        }
+        if (routed) return { projectId: routed, reply: note };
+      }
+      return { projectId: routed, reply: note || '嘀哩没想清楚这条消息属于哪个项目，请用「/切换 项目名」指定。' };
+    } catch (cause) {
+      return { projectId: null, reply: `嘀哩暂时无法判断归属：${cause instanceof LlmError ? cause.message : '未知错误'}。可以用「/切换 项目名」指定项目。` };
+    }
   }
   /** Resolves when the topic has no run in progress (tests, shutdown). */
   async idle(groupId: string) { while (this.queues.get(groupId)) await this.queues.get(groupId)!.running; }
