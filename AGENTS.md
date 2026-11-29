@@ -58,6 +58,7 @@
 
 改到某个区域前，先读 `docs/agents/` 下对应笔记；它们记录“为什么会这样”和踩过的坑，而不是当前功能清单。
 
+- [architecture-v2.md](docs/agents/architecture-v2.md)：重构蓝图——项目树、两层 bot、MCP 总线、借鉴清单与阶段计划（分支 `redesign/projects`）。
 - [sessions.md](docs/agents/sessions.md)：会话、原生身份、状态可信度、发送幂等、Fork。
 - [protocol.md](docs/agents/protocol.md)：状态修订、SSE 补发、终端通道、分享视图。
 - [security.md](docs/agents/security.md)：访问登记、Origin、路径与上传边界、密钥处理。
