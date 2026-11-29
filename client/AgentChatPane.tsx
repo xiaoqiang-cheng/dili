@@ -1,6 +1,8 @@
 import { cachedChatView, chatViews } from './chat-view-cache';
 import NativeRequest from './NativeRequest';
 import { PaneToolOverflow, SessionToolbar, useSessionChrome } from './SessionToolbar';
+import { foldSteps, readToolDisplay, TOOL_DISPLAY_KEY, type ToolDisplay } from './chat-fold';
+import { StepGroup, ToolDisplayButton } from './StepGroup';
 import './chat-presentation.css';
 import { appUrl } from './urls';
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
@@ -8,6 +10,7 @@ import { ArrowDownToLine, Check, ChevronRight, CircleAlert, List, LoaderCircle, 
 import { dismissKeyboard, useAutoGrow, useCompactLayout } from './useCompactLayout';
 import type { Session } from '../shared/types';
 import type { AgentChatHistoryPage, AgentChatItem, AgentChatPatch, AgentChatSnapshot, AgentChatSubmission } from '../shared/chat';
+import { readLocalPreference, writeLocalPreference } from './ui';
 import { api, ApiError } from './api';
 import Markdown from './Markdown';
 import MessageCopy from './MessageCopy';
@@ -59,6 +62,9 @@ function requestId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, '0')).join('');
 }
 
+/** Tool, command and file-change items are steps; everything else stays in the flow. */
+const classifyItem = (item: AgentChatItem) => item.type === 'command' || item.type === 'fileChange' || item.type === 'tool' ? item.status === 'inProgress' ? 'step-running' as const : item.status === 'failed' ? 'step-failed' as const : 'step-done' as const : 'message' as const;
+
 const MessageItem = memo(function MessageItem({ item, highlighted = false, agentName = 'Codex' }: { item: AgentChatItem; highlighted?: boolean; agentName?: string }) {
   if (item.type === 'assistant' || item.type === 'user') return <article className={`chat-message chat-${item.type} codex-message codex-${item.type}${highlighted ? ' codex-message-highlighted' : ''}`} data-chat-item={item.id} tabIndex={item.type === 'user' ? -1 : undefined}>
     <div className="chat-message-heading codex-message-heading"><strong>{item.type === 'user' ? '你' : agentName}</strong>{item.status === 'inProgress' && <span><LoaderCircle size={11} className="spin" />正在回复</span>}{item.status === 'failed' && <span>未完成</span>}<MessageCopy text={item.text} /></div>
@@ -99,6 +105,8 @@ function ChatSession({ session, allowTerminal = true, onTerminal, onSelection }:
   const [voiceActive, setVoiceActive] = useState(false);
   const [preview, setPreview] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [toolDisplay, setToolDisplay] = useState<ToolDisplay>(() => readToolDisplay(readLocalPreference));
+  const chooseToolDisplay = (next: ToolDisplay) => { setToolDisplay(next); writeLocalPreference(TOOL_DISPLAY_KEY, next); };
   const compact = useCompactLayout();
   const [checking, setChecking] = useState(false);
   const [checkedUnknown, setCheckedUnknown] = useState(false);
@@ -457,7 +465,7 @@ function ChatSession({ session, allowTerminal = true, onTerminal, onSelection }:
   return <section ref={pane} className="codex-chat-pane" aria-label={`${agentName} 图形会话`} onKeyDown={event => {
     if (outlineOpen && event.key === 'Escape' && !event.nativeEvent.isComposing) { event.preventDefault(); event.stopPropagation(); closeOutline(); }
   }}>
-    <SessionToolbar className="codex-chat-toolbar"><span className="pane-connection" title="图形会话连接状态"><i className={transport && nativeAvailable ? 'online' : ''} /><span className="pane-connection-label">{!transport ? '连接中' : snapshot?.requests.length ? '需要你回复' : hasTurn ? '正在处理' : session.running ? piTerminalHandoff ? '原生终端' : snapshot?.connected ? '已连接' : '原生未连接' : '尚未启动'}</span></span><div><button ref={outlineButton} className="icon-button" type="button" aria-label="对话目录" title="对话目录" aria-expanded={outlineOpen} aria-controls={outlineOpen ? outlineId : undefined} onClick={() => outlineOpen ? closeOutline() : setOutlineOpen(true)}><List size={15} /></button><PaneToolOverflow><button type="button" className="icon-button" aria-label="会话设置" title="会话设置" onClick={() => { setSettingsField(undefined); setSettingsOpen(true); }}><Settings2 size={14} /><span>会话设置</span></button><button className="icon-button" type="button" aria-label="刷新对话" title="刷新对话" onClick={() => void readSnapshot.current()}><RefreshCw size={14} /><span>刷新对话</span></button>{allowTerminal && !chrome && <button type="button" className="icon-button" aria-label={nativeLabel} title={nativeLabel} onClick={onTerminal}><TerminalSquare size={14} /><span>{nativeLabel}</span></button>}</PaneToolOverflow></div></SessionToolbar>
+    <SessionToolbar className="codex-chat-toolbar"><span className="pane-connection" title="图形会话连接状态"><i className={transport && nativeAvailable ? 'online' : ''} /><span className="pane-connection-label">{!transport ? '连接中' : snapshot?.requests.length ? '需要你回复' : hasTurn ? '正在处理' : session.running ? piTerminalHandoff ? '原生终端' : snapshot?.connected ? '已连接' : '原生未连接' : '尚未启动'}</span></span><div><button ref={outlineButton} className="icon-button" type="button" aria-label="对话目录" title="对话目录" aria-expanded={outlineOpen} aria-controls={outlineOpen ? outlineId : undefined} onClick={() => outlineOpen ? closeOutline() : setOutlineOpen(true)}><List size={15} /></button><PaneToolOverflow><ToolDisplayButton value={toolDisplay} onChange={chooseToolDisplay} /><button type="button" className="icon-button" aria-label="会话设置" title="会话设置" onClick={() => { setSettingsField(undefined); setSettingsOpen(true); }}><Settings2 size={14} /><span>会话设置</span></button><button className="icon-button" type="button" aria-label="刷新对话" title="刷新对话" onClick={() => void readSnapshot.current()}><RefreshCw size={14} /><span>刷新对话</span></button>{allowTerminal && !chrome && <button type="button" className="icon-button" aria-label={nativeLabel} title={nativeLabel} onClick={onTerminal}><TerminalSquare size={14} /><span>{nativeLabel}</span></button>}</PaneToolOverflow></div></SessionToolbar>
     {!!snapshot?.requests.length && <div className="codex-request-alert" role="alert"><CircleAlert size={15} /><span>{snapshot.requests.length === 1 ? snapshot.requests[0].title : `${snapshot.requests.length} 项请求需要处理`}</span><button type="button" className="text-button" onClick={() => jumpToRequest(snapshot.requests[0].id)}>定位到请求</button></div>}
     {loading && snapshot && <div className="codex-chat-banner" role="status"><LoaderCircle size={13} className="spin" />正在同步最新对话…</div>}
     {!transport && !loading && <div className="codex-chat-banner" role="status">与本地服务的连接已中断，正在重连。草稿已保留。</div>}
@@ -476,7 +484,7 @@ function ChatSession({ session, allowTerminal = true, onTerminal, onSelection }:
     }}>
       {!!olderCursor && <button type="button" className="codex-older" disabled={olderCurrent?.loading || olderCurrent?.limited} onClick={() => void loadOlder()}>{olderCurrent?.loading ? <LoaderCircle size={13} className="spin" /> : <ArrowDownToLine size={13} className="codex-older-arrow" />}{olderCurrent?.loading ? '正在读取旧消息…' : '加载更早消息'}</button>}
       {olderCurrent?.error && <p className="codex-chat-notice" role="alert">{olderCurrent.error}</p>}
-      {loading && !snapshot ? <div className="codex-chat-empty" role="status"><LoaderCircle className="spin" size={25} /><p>正在读取对话…</p></div> : !visibleItems.length ? <div className="codex-chat-empty"><MessageSquare size={30} /><h3>在这里继续你的工作</h3><p>发送消息后，{agentName} 会在当前工作目录中处理任务。操作审批和需要补充的问题会显示在对话里。</p></div> : <div className="chat-messages codex-chat-items">{visibleItems.map(item => <MessageItem agentName={agentName} key={item.id} item={item} highlighted={item.id === highlightedInput} />)}</div>}
+      {loading && !snapshot ? <div className="codex-chat-empty" role="status"><LoaderCircle className="spin" size={25} /><p>正在读取对话…</p></div> : !visibleItems.length ? <div className="codex-chat-empty"><MessageSquare size={30} /><h3>在这里继续你的工作</h3><p>发送消息后，{agentName} 会在当前工作目录中处理任务。操作审批和需要补充的问题会显示在对话里。</p></div> : <div className="chat-messages codex-chat-items">{foldSteps(visibleItems, classifyItem, toolDisplay).map(segment => segment.kind === 'item' ? <MessageItem agentName={agentName} key={segment.item.id} item={segment.item} highlighted={segment.item.id === highlightedInput} /> : <StepGroup key={segment.key} segment={segment} render={item => <MessageItem agentName={agentName} key={item.id} item={item} />} />)}</div>}
       {!!snapshot?.requests.length && <div className="codex-chat-requests">{snapshot.requests.map(request => <div key={request.id} data-chat-request={request.id}><NativeRequest agentName={agentName} request={request} disabled={!transport || !snapshot.connected} onTerminal={onTerminal} answer={async (id, answer) => { await api(`/sessions/${session.id}/chat/requests/${encodeURIComponent(id)}`, answer); await readSnapshot.current(); }} /></div>)}</div>}
     </div>
     {!atBottom && <button type="button" className="codex-latest" onClick={() => { if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight; followsBottom.current = true; setAtBottom(true); }}><ArrowDownToLine size={13} />回到最新消息</button>}

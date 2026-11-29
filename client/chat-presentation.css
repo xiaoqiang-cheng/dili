@@ -36,3 +36,12 @@
   .chat-message-body, .chat-user .chat-message-body, .chat-message-body .chat-markdown { font-size:15px; line-height:1.65; }
   .chat-user .chat-message-body { padding:9px 13px; }
 }
+
+/* Runs of tool steps fold under one header (T3 activity log). */
+.chat-steps { display: grid; gap: 8px; }
+.chat-steps-head { display: flex; align-items: center; gap: 6px; width: fit-content; max-width: 100%; padding: 4px 10px 4px 6px; border: 1px solid var(--line); border-radius: 999px; background: var(--subtle); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.chat-steps-head:hover { color: var(--text); border-color: var(--line-strong, var(--line)); }
+.chat-steps-head small { color: var(--faint); }
+.chat-steps.has-failed .chat-steps-head { color: var(--danger, #d64545); }
+.chat-steps-body { display: grid; gap: 8px; }
+ol.chat-messages > li.chat-steps { list-style: none; }
