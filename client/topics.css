@@ -212,3 +212,7 @@
 .topic-new-session button { color: var(--faint); font-size: 12px; }
 .topic-new-session button:hover { color: var(--text); }
 .topic-project > .topic-channel-main .topic-row-note { max-width: 30%; }
+
+/* Placement choice when creating a session inside a project. */
+.topic-placement-field { display: grid; gap: 6px; }
+.topic-placement-field .form-note { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

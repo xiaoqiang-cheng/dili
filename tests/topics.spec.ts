@@ -122,5 +122,22 @@ test('tree rows carry the session actions: move out, rename, fork, trash; the pr
   // New session from the project: the dialog starts in the project's directory.
   await channel.getByRole('button', { name: '新建会话', exact: true }).last().click();
   const dialog = page.getByRole('dialog');
+  // Inside a project: project directory by default, a new worktree one click away, other directory on request.
+  await expect(dialog.getByRole('radio', { name: '项目目录' })).toBeChecked();
+  await expect(dialog.getByRole('radio', { name: '新工作树（独立分支）' })).toBeVisible();
+  await expect(dialog.getByRole('textbox', { name: '工作目录' })).toHaveCount(0);
+  await dialog.getByRole('radio', { name: '其他目录' }).check();
   await expect(dialog.getByRole('textbox', { name: '工作目录' })).toHaveValue(topic.workspace!);
+  await page.keyboard.press('Escape');
+  // The project row can be renamed from the tree, and folds even while it is open.
+  await channel.hover();
+  await channel.getByRole('button', { name: '编辑项目', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: '编辑项目' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await channel.locator('.topic-channel-main').click();
+  await expect(channel).toHaveClass(/active/);
+  await channel.getByLabel(`收起 ${topic.title}`).click();
+  await expect(channel.locator('.topic-new-session')).toHaveCount(0);
+  await channel.getByLabel(`展开 ${topic.title}`).click();
+  await expect(channel.locator('.topic-new-session')).toBeVisible();
 });

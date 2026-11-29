@@ -49,9 +49,9 @@ function RowMenu({ label, items }: { label: string; items: { label: string; icon
   </span>;
 }
 
-export function TopicList({ topics, sessions, coordinator, activeId, query, open, openSession, publish, pin, archive, assign, actions }: {
+export function TopicList({ topics, sessions, coordinator, activeId, query, open, openSession, publish, pin, archive, edit, assign, actions }: {
   topics: Group[]; sessions: Session[]; coordinator?: CoordinatorInfo | null; activeId: string | null; query: string;
-  open: (id: string) => void; openSession: (session: Session) => void; publish: () => void; pin: (topic: Group) => void; archive: (topic: Group) => void; assign: (session: Session, topicId: string) => void;
+  open: (id: string) => void; openSession: (session: Session) => void; publish: () => void; pin: (topic: Group) => void; archive: (topic: Group) => void; edit: (topic: Group) => void; assign: (session: Session, topicId: string) => void;
   actions: SessionActions;
 }) {
   const [folded, setFolded] = useState(readFolded);
@@ -94,7 +94,8 @@ export function TopicList({ topics, sessions, coordinator, activeId, query, open
         const members = sessions.filter(session => session.groupId === topic.id && !session.archived);
         const active = topic.id === activeId;
         // A search or the active project always shows through a folded one.
-        const closed = folded.has(topic.id) && !needle && !active;
+        // A search always shows through a folded project; the active project folds like any other.
+        const closed = folded.has(topic.id) && !needle;
         const bot = projectCoordinator(topic.bot, coordinator ?? null);
         const working = members.some(member => member.status === 'running');
         const waiting = members.some(member => sessionState(member) === 'waiting' || sessionState(member) === 'error');
@@ -112,11 +113,12 @@ export function TopicList({ topics, sessions, coordinator, activeId, query, open
           </button>
           <span className="topic-channel-actions">
             <button className="icon-button" aria-label={t('topic.newSession')} title={t('topic.newSession')} onClick={() => actions.createSession(topic)}><Plus size={13} /></button>
+            <button className="icon-button" aria-label={t('topic.edit')} title={t('topic.editShort')} onClick={() => edit(topic)}><Pencil size={12} /></button>
             <button className="icon-button" aria-label={t(topic.pinned ? 'topic.unpin' : 'topic.pin')} title={t(topic.pinned ? 'topic.unpin' : 'topic.pin')} onClick={() => pin(topic)}>{topic.pinned ? <PinOff size={12} /> : <Pin size={12} />}</button>
             <button className="icon-button" aria-label={t(topic.archived ? 'topic.restore' : 'topic.archive')} title={t(topic.archived ? 'topic.restore' : 'topic.archive')} onClick={() => archive(topic)}>{topic.archived ? <ArchiveRestore size={12} /> : <Archive size={12} />}</button>
           </span>
           {!closed && members.length > 0 && trees.map(tree => <div key={tree.key}>
-            {trees.length > 1 && <div className="topic-worktree-head" title={tree.branch ?? topic.workspace}><FolderGit2 size={11} />{tree.label}</div>}
+            {(trees.length > 1 || tree.branch) && <div className="topic-worktree-head" title={tree.branch ?? topic.workspace}><FolderGit2 size={11} />{tree.label}</div>}
             <ul className="topic-channel-members" aria-label={t('topic.members', { count: tree.sessions.length })}>{tree.sessions.map(sessionRow)}</ul>
           </div>)}
           {!closed && <ul className="topic-channel-members topic-new-session"><li className="topic-session-row"><button onClick={() => actions.createSession(topic)}><Plus size={13} /><span className="topic-channel-member-name">{t('topic.newSession')}</span></button></li></ul>}
