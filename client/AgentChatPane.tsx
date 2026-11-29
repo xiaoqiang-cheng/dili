@@ -1,6 +1,7 @@
 import { cachedChatView, chatViews } from './chat-view-cache';
 import NativeRequest from './NativeRequest';
 import { PaneToolOverflow, SessionToolbar, useSessionChrome } from './SessionToolbar';
+import { t } from '../shared/i18n';
 import { foldSteps, readToolDisplay, TOOL_DISPLAY_KEY, type ToolDisplay } from './chat-fold';
 import { StepGroup, ToolDisplayButton } from './StepGroup';
 import './chat-presentation.css';
@@ -496,7 +497,7 @@ function ChatSession({ session, allowTerminal = true, onTerminal, onSelection }:
     <MessageQueue items={draft.queue||[]} locked={busy || uploading || !!draft.pending} disabled={busy || uploading || !!draft.pending || !transport || !nativeAvailable || !!snapshot?.requests.length || session.archived} sendingId={draft.pending?.queueId} send={item=>void send(undefined,item)} edit={editQueue} remove={id=>updateDraft({...draftRef.current,queue:draftRef.current.queue?.filter(item=>item.id!==id)})}/>
     {settingsOpen && <AgentChatSettingsPanel controller={settingsController} field={settingsField} close={() => { setSettingsOpen(false); textarea.current?.focus({ preventScroll: true }); }} />}
     <ResizableComposer><form className="chat-composer codex-composer agent-chat-composer" data-tools-open={toolsOpen || undefined} data-turn={hasTurn || undefined} data-empty={!draft.text.trim() && !draft.attachments.length || undefined} onSubmit={event => { setToolsOpen(false); void send(event); }}>
-      {supportsImages && <button type="button" className="icon-button composer-tools-toggle" aria-label="更多输入工具" aria-expanded={toolsOpen} onClick={() => setToolsOpen(open => !open)}><Plus size={18} /></button>}
+      <button type="button" className="icon-button composer-tools-toggle" aria-label="更多输入工具" aria-expanded={toolsOpen} disabled={!supportsImages} title={supportsImages ? undefined : t('capability.noImages', { name: 'DeepSeek Harness' })} onClick={() => setToolsOpen(open => !open)}><Plus size={18} /></button>
       <ImageAttachments hidden={!supportsImages} sessionId={session.id} items={draft.attachments} onChange={update => { const current = active.current ? draftRef.current : readDraft(session.id); updateDraft({ ...current, attachments: update(current.attachments) }); }} onBusy={setUploading} disabled={session.archived || !!draft.pending}>
       {preview && <div className="composer-preview" aria-label="消息 Markdown 预览"><Markdown text={draft.text || '还没有文字内容'} /></div>}
       <AgentChatCommands text={draft.text} anchor={textarea} enabled={!settingsOpen && !draft.attachments.length && !session.archived && !draft.pending} select={openCommand} />

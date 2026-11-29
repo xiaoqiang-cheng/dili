@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } 
 import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Ellipsis, FileDiff, FolderGit2, FolderKanban, FolderMinus, GitFork, GitMerge, LoaderCircle, MessageSquare, Pencil, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react';
 import type { AppState, Backend, CoordinatorInfo, CoordinatorSource, Group, GroupMessage, Session } from '../shared/types';
 import { projectCoordinator } from '../shared/coordinator-model';
+import { groupGlyph, sessionGlyph } from './session-state';
 import CoordinatorAvatar from './CoordinatorAvatar';
 import { api } from './api';
 import { BACKEND, BackendAvatar, STATUS } from './App';
@@ -17,20 +18,15 @@ const readFolded = () => { try { const value = JSON.parse(localStorage.getItem(F
 
 /** One dot per session, the same vocabulary everywhere: working, waiting on you,
  * failed, finished with a report, otherwise quiet. */
-function sessionState(session: Session): 'running' | 'waiting' | 'error' | 'done' | 'idle' {
-  if (session.status === 'running') return 'running';
-  if (session.status === 'error') return 'error';
-  if (session.unread > 0 && (session.status === 'waiting_approval' || session.status === 'waiting_input')) return 'waiting';
-  if (session.report?.outcome === 'succeeded' && !session.running) return 'done';
-  return 'idle';
-}
+/** The shared glyph vocabulary (see session-state.ts). */
+const sessionState = (session: Session) => sessionGlyph(session);
 
 /** The project board's sidebar: a tree of project → worktree → session, with
  * loose sessions at the bottom waiting to be assigned. Every row that is a
  * session opens that session; the project row opens the project's timeline. */
 export interface SessionActions {
   createSession: (topic: Group) => void; renameSession: (session: Session) => void; forkSession: (session: Session) => void; canFork: (session: Session) => boolean;
-  unassign: (session: Session) => void; archiveSession: (session: Session) => void;
+  unassign: (session: Session) => void; archiveSession: (session: Session) => void; forkReason: (session: Session) => string;
   /** Orca-style worktrees: a named unit of work under the project that several sessions can share. */
   createWorktree: (topic: Group) => void; joinWorktree: (topic: Group, inside: Session) => void; openWorktree: (inside: Session) => void;
   mergeWorktree: (inside: Session) => void; removeWorktree: (inside: Session, count: number) => void;
@@ -84,7 +80,7 @@ export function TopicList({ topics, sessions, coordinator, activeId, query, open
 
   const rowMenu = (session: Session, inProject: boolean) => <RowMenu label={t('topic.rowMenu', { name: session.title })} items={[
     { label: t('topic.rename'), icon: <Pencil size={14} />, onSelect: () => actions.renameSession(session) },
-    { label: t('topic.fork'), icon: <GitFork size={14} />, onSelect: () => actions.forkSession(session), disabled: !actions.canFork(session), title: actions.canFork(session) ? undefined : t('topic.forkUnavailable') },
+    { label: t('topic.fork'), icon: <GitFork size={14} />, onSelect: () => actions.forkSession(session), disabled: !actions.canFork(session), title: actions.canFork(session) ? undefined : actions.forkReason(session) },
     ...(inProject ? [{ label: t('topic.unassign'), icon: <FolderMinus size={14} />, onSelect: () => actions.unassign(session) }] : []),
     { label: t('topic.trash'), icon: <Trash2 size={14} />, onSelect: () => actions.archiveSession(session) },
   ]} />;
@@ -97,7 +93,7 @@ export function TopicList({ topics, sessions, coordinator, activeId, query, open
         <span className="topic-channel-member-name">{session.title}</span>
         <time className="topic-session-time" dateTime={session.lastActivity}>{relativeTime(session.lastActivity)}</time>
         <span className="topic-session-line">{sessionLine(session)}</span>
-        {state !== 'idle' && <i className={`topic-session-state ${state}`} aria-label={t(`topic.state.${state}`)} />}
+        {state !== 'idle' && <i className={`topic-session-state glyph-${state}`} aria-label={t(`glyph.${state}`)} />}
       </button>{rowMenu(session, true)}
     </li>;
   };
@@ -115,8 +111,9 @@ export function TopicList({ topics, sessions, coordinator, activeId, query, open
         // A search always shows through a folded project; the active project folds like any other.
         const closed = folded.has(topic.id) && !needle;
         const bot = projectCoordinator(topic.bot, coordinator ?? null);
-        const working = members.some(member => member.status === 'running');
-        const waiting = members.some(member => sessionState(member) === 'waiting' || sessionState(member) === 'error');
+        const projectGlyph = groupGlyph(members);
+        const working = projectGlyph === 'working';
+        const waiting = projectGlyph === 'needs-you' || projectGlyph === 'failed';
         const trees = sessionsByWorktree(members);
         return <section key={topic.id} className={`topic-channel topic-project${active ? ' active' : ''}${topic.unread ? ' unread' : ''}${topic.workspace ? '' : ' no-root'}`}>
           <button className="topic-channel-main" aria-current={active ? 'true' : undefined} title={`${topic.workspace ?? t('topic.noRoot')}\n${topicPreview(topic)}\n${bot ? `${t('coordinator.name')} · ${bot.model}` : t('coordinator.notReady')}`} onClick={() => open(topic.id)}>
@@ -146,10 +143,10 @@ export function TopicList({ topics, sessions, coordinator, activeId, query, open
             const inside = tree.sessions[0];
             const name = worktreeName(tree.branch);
             const busy = tree.sessions.some(item => item.running);
-            const treeState = tree.sessions.some(item => sessionState(item) === 'waiting' || sessionState(item) === 'error') ? 'waiting' : busy ? 'running' : 'idle';
+            const treeState = groupGlyph(tree.sessions);
             return <div key={tree.key} className="topic-worktree">
               <div className="topic-worktree-row">
-                <button className="topic-worktree-head" title={`${tree.branch}\n${inside.worktree?.path ?? ''}`} onClick={() => actions.openWorktree(inside)}><FolderGit2 size={12} /><span className="topic-worktree-name">{name}</span>{treeState !== 'idle' && <i className={`topic-session-state ${treeState}`} />}<small>{t('topic.worktreeSessions', { count: tree.sessions.length })}</small></button>
+                <button className="topic-worktree-head" title={`${tree.branch}\n${inside.worktree?.path ?? ''}`} onClick={() => actions.openWorktree(inside)}><FolderGit2 size={12} /><span className="topic-worktree-name">{name}</span>{treeState !== 'idle' && <i className={`topic-session-state glyph-${treeState}`} aria-label={t(`glyph.${treeState}`)} />}<small>{t('topic.worktreeSessions', { count: tree.sessions.length })}</small></button>
                 <button className="icon-button" aria-label={t('topic.worktreeAdd')} title={t('topic.worktreeAdd')} onClick={() => actions.joinWorktree(topic, inside)}><Plus size={13} /></button>
                 <RowMenu label={t('topic.worktreeMenu', { name })} items={[
                   { label: t('topic.worktreeDiff'), icon: <FileDiff size={14} />, onSelect: () => actions.openWorktree(inside) },
@@ -172,7 +169,7 @@ export function TopicList({ topics, sessions, coordinator, activeId, query, open
             <span className="topic-channel-member-name">{session.title}</span>
             <time className="topic-session-time" dateTime={session.lastActivity}>{relativeTime(session.lastActivity)}</time>
             <span className="topic-session-line">{sessionLine(session)}</span>
-            {sessionState(session) !== 'idle' && <i className={`topic-session-state ${sessionState(session)}`} />}
+            {sessionState(session) !== 'idle' && <i className={`topic-session-state glyph-${sessionState(session)}`} aria-label={t(`glyph.${sessionState(session)}`)} />}
           </button>
           {projects.length > 0 && (assigning === session.id
             ? <select autoFocus aria-label={t('topic.assign')} value="" onBlur={() => setAssigning(null)} onChange={event => { if (event.target.value) assign(session, event.target.value); setAssigning(null); }}><option value="">{t('topic.assign')}</option>{projects.map(project => <option key={project.id} value={project.id}>{project.title}</option>)}</select>

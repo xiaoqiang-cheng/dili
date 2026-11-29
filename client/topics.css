@@ -20,7 +20,7 @@
 .topic-channel.no-root .topic-channel-hash { color: var(--warning-text, #c77700); }
 .topic-channel-name { overflow: hidden; flex: 1; min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
 .topic-channel-pin { flex-shrink: 0; color: var(--faint); }
-.topic-channel-working { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: topic-pulse 1.4s ease-in-out infinite; }
+.topic-channel-working { flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent); border-top-color: var(--accent); animation: glyph-spin .9s linear infinite; }
 .topic-channel-waiting { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--warning-text, #c77700); }
 .topic-channel-unread { flex-shrink: 0; min-width: 16px; height: 16px; padding: 0 5px; border-radius: 8px; background: var(--red); color: #fff; font-size: 10.5px; font-weight: 600; line-height: 16px; text-align: center; }
 @keyframes topic-pulse { 50% { opacity: .35; } }
@@ -143,11 +143,13 @@
 .topic-worktree-head { display: flex; align-items: center; gap: 5px; }
 .topic-session-row { display: flex; align-items: center; }
 .topic-session-row > button:first-child { flex: 1; }
-.topic-session-state { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
-.topic-session-state.running { background: var(--accent); animation: topic-pulse 1.4s ease-in-out infinite; }
-.topic-session-state.waiting { background: var(--warning-text, #c77700); }
-.topic-session-state.error { background: var(--danger, #d64545); }
-.topic-session-state.done { background: var(--success-text, #2f9e5b); }
+.topic-session-state { flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+.topic-session-state.glyph-working { background: transparent; border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent); border-top-color: var(--accent); animation: glyph-spin .9s linear infinite; }
+.topic-session-state.glyph-needs-you { background: var(--warning-text, #c77700); }
+.topic-session-state.glyph-failed { background: var(--danger, #d64545); }
+.topic-session-state.glyph-done { background: var(--success-text, #2f9e5b); }
+.topic-session-state.glyph-unknown { background: transparent; border: 1px dashed var(--faint); }
+@media (prefers-reduced-motion: reduce) { .topic-session-state.glyph-working { animation: none; } }
 .topic-scratch { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
 .topic-scratch p { margin: 0 8px 6px; font-size: 11.5px; color: var(--faint); }
 .topic-scratch select { max-width: 110px; margin-right: 4px; padding: 2px 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--muted); font-size: 11px; }

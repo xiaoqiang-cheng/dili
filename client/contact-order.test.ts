@@ -18,7 +18,7 @@ const query = (sessions: Session[], overrides: Partial<Parameters<typeof buildCo
   sessions, mode: 'contacts' as const, backend: 'all' as const, status: 'all' as const, query: '', sort: 'input' as const, ...overrides,
 });
 
-test('tiers follow pinned, reminder, running, waiting, rest', () => {
+test('tiers follow pinned, reminder, needs-you, running, rest', () => {
   const entries: ContactEntry[] = [
     { kind: 'session', id: 'idle', session: session('idle') },
     { kind: 'session', id: 'waiting', session: session('waiting', { status: 'waiting_input', statusSource: 'native' }) },
@@ -26,8 +26,11 @@ test('tiers follow pinned, reminder, running, waiting, rest', () => {
     { kind: 'session', id: 'red', session: session('red', { status: 'waiting_approval', unread: 2 }) },
     { kind: 'session', id: 'pinned', session: session('pinned', { pinned: true }) },
   ];
-  assert.deepEqual(entries.map(contactTier), [4, 3, 2, 1, 0]);
-  assert.deepEqual(buildContacts(query(entries.map(entry => (entry as Extract<ContactEntry, { kind: 'session' }>).session))).map(entry => entry.id), ['pinned', 'red', 'running', 'waiting', 'idle']);
+  assert.deepEqual(entries.map(contactTier), [4, 2, 3, 1, 0]);
+  assert.deepEqual(buildContacts(query(entries.map(entry => (entry as Extract<ContactEntry, { kind: 'session' }>).session))).map(entry => entry.id), ['pinned', 'red', 'waiting', 'running', 'idle']);
+  // An approval or failure without a red dot still comes before a working session.
+  assert.equal(contactTier({ kind: 'session', id: 'a', session: session('a', { status: 'waiting_approval' }) }), 2);
+  assert.equal(contactTier({ kind: 'session', id: 'e', session: session('e', { status: 'error' }) }), 2);
 });
 
 test('pinned entries stay first regardless of sort', () => {

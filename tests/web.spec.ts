@@ -615,7 +615,8 @@ test('execution filters distinguish an attached idle process from an active task
   await page.goto('/');
   await page.getByRole('button', { name: '筛选与排序', exact: true }).click();
   await page.getByLabel('会话排序').selectOption('name');
-  await expect(page.locator('.session-card:not(.group-card) h3')).toHaveText(['置顶空闲', '红点等待输入', '红点异常', '真正执行任务', '已读等待输入', '保留未读提醒', '已读异常', '已连接但空闲']);
+  // Needs-you (waiting / error, red dot or not) always comes before working.
+  await expect(page.locator('.session-card:not(.group-card) h3')).toHaveText(['置顶空闲', '红点等待输入', '红点异常', '已读等待输入', '已读异常', '真正执行任务', '保留未读提醒', '已连接但空闲']);
   await page.keyboard.press('Escape');
   await page.goto('/#/running');
   await expect(page.locator('.session-card:not(.group-card) h3')).toHaveText(['真正执行任务']);

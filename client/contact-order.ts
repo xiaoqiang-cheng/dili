@@ -28,11 +28,12 @@ const timestamp = (value?: string | null) => value ? Date.parse(value) || 0 : 0;
 const nameOf = (entry: ContactEntry) => entry.session.title;
 const compareName = (a: ContactEntry, b: ContactEntry) => nameOf(a).localeCompare(nameOf(b), 'zh-CN', { numeric: true, sensitivity: 'base' });
 
-/** Four tiers, shared by the list and the help text: pinned, red reminder,
- * active task, waiting without a reminder; everything else last. */
+/** Tiers shared by the list and the help text: pinned, then anything that
+ * needs a person (unread reminders first), then active tasks, then the rest.
+ * "Needs you" never sinks below "working" (Orca's rule). */
 export function contactTier(entry: ContactEntry): number {
   const session = entry.session;
-  return session.pinned ? 0 : pending(session) && !session.archived ? 1 : session.status === 'running' ? 2 : session.status === 'waiting_input' ? 3 : 4;
+  return session.pinned ? 0 : pending(session) && !session.archived ? 1 : attention(session) && !session.archived ? 2 : session.status === 'running' ? 3 : 4;
 }
 
 export function compareContacts(a: ContactEntry, b: ContactEntry, sort: ContactSort): number {

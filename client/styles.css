@@ -233,10 +233,21 @@ select { height: 34px; padding: 0 28px 0 10px; border: 1px solid var(--line-stro
 .backend-avatar.purple { background: linear-gradient(180deg, #b69aff, #7c4dff); color: #fff; }
 .status-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .status-badge>i { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
-.status-badge.running { color: var(--green); } .status-badge.running>i { background: var(--green); box-shadow: 0 0 0 3px #34c75933; }
-.status-badge.waiting { color: var(--accent); } .status-badge.waiting>i { background: var(--accent); }
-.status-badge.error { color: var(--red); } .status-badge.error>i { background: var(--red); }
-.status-badge.unknown>i { background: transparent; border: 1px dashed var(--faint); }
+/* One glyph vocabulary (Orca): spinner = working, amber = needs you, green = done, red = failed, grey = idle, dashed = unknown. */
+.status-badge.glyph-working { color: var(--accent); } .status-badge.glyph-working>i { width: 9px; height: 9px; background: transparent; border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent); border-top-color: var(--accent); animation: glyph-spin .9s linear infinite; }
+.status-badge.glyph-needs-you { color: var(--warning-text, #c77700); } .status-badge.glyph-needs-you>i { background: var(--warning-text, #c77700); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning-text, #c77700) 20%, transparent); }
+.status-badge.glyph-done { color: var(--success-text, #2f9e5b); } .status-badge.glyph-done>i { background: var(--success-text, #2f9e5b); }
+.status-badge.glyph-failed { color: var(--red); } .status-badge.glyph-failed>i { background: var(--red); }
+.status-badge.glyph-unknown>i { background: transparent; border: 1px dashed var(--faint); }
+@keyframes glyph-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .status-badge.glyph-working>i { animation: none; border-top-color: var(--accent); } }
+/* Restart chip on a stopped or failed card. */
+.card-restart { position: absolute; left: 56px; bottom: 7px; display: inline-flex; align-items: center; gap: 8px; max-width: calc(100% - 120px); }
+.card-restart.beside-state { left: auto; right: 72px; }
+.restart-chip { display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 8px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg); color: var(--accent); font-size: 10.5px; cursor: pointer; }
+.restart-chip:hover:not(:disabled) { border-color: var(--accent); }
+.restart-chip:disabled { color: var(--faint); cursor: default; }
+.restart-error { overflow: hidden; color: var(--red); font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; }
 .estimated { font-size: 11px; color: var(--faint); }
 .status-point { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex-shrink: 0; }
 .status-point.running { background: var(--green); } .status-point.waiting { background: var(--accent); } .status-point.error { background: var(--red); }
