@@ -266,6 +266,10 @@ export interface Activity {
   createdAt: string;
 }
 
+/** The project coordinator (嘀哩) as the page shows it: the agent whose API it
+ * borrows, so its avatar is that agent's; null until an API is configured. */
+export interface CoordinatorInfo { backend: Backend; model: string }
+
 export interface AppState {
   /** Order snapshots across HTTP and SSE; a new process has a new instance ID. */
   instanceId?: string;
@@ -273,6 +277,7 @@ export interface AppState {
   sessions: Session[];
   groups: Group[];
   backends: BackendInfo[];
+  coordinator?: CoordinatorInfo | null;
   activities: Activity[];
   defaultCwd: string;
   demo: boolean;
@@ -297,4 +302,5 @@ export interface StatePatch {
   groups?: Group[];
   activities?: { upsert: Activity[]; remove: string[] };
   backends?: BackendInfo[];
+  coordinator?: CoordinatorInfo | null;
 }

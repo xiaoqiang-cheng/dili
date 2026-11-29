@@ -291,7 +291,15 @@ const mcpTokens = new McpTokens((sessionId, launchId) => launchIds.get(sessionId
 let closing = false;
 let backends: BackendInfo[] = demo ? demoBackends : await getBackendInfo();
 if (demo) seedDemo(store, process.cwd());
-const publisher = new StatePublisher(store, { instanceId, backends, defaultCwd: process.cwd(), demo });
+const publisher = new StatePublisher(store, { instanceId, backends, defaultCwd: process.cwd(), demo, coordinator: null });
+/** 嘀哩 borrows dsh's or Pi's API; the page shows that agent's avatar. Re-read
+ * whenever a backend's API config can have changed. */
+async function refreshCoordinatorInfo() {
+  if (demo) return;
+  const api = await agentSetup.managedApi().catch(() => null);
+  publisher.setCoordinator(api ? { backend: api.source, model: process.env.SESSIONDECK_COORDINATOR_MODEL?.trim() || COORDINATOR_MODEL } : null);
+  scheduleBroadcast();
+}
 const replay = new SseReplayBuffer();
 
 function state(): AppState {
@@ -1078,7 +1086,9 @@ app.get('/api/setup/agents', async (_req, res) => {
 });
 app.post('/api/setup/agents/:id/config', async (req, res) => {
   if (demo) fail('演示模式不修改原生配置', 409);
-  res.json(await agentSetup.save(backend(req.params.id), req.body));
+  const saved = await agentSetup.save(backend(req.params.id), req.body);
+  void refreshCoordinatorInfo();
+  res.json(saved);
 });
 app.post('/api/setup/agents/:id/terminal', async (req, res) => {
   if (demo) fail('演示模式不安装或登录真实 Agent', 409);
@@ -1097,7 +1107,7 @@ app.post('/api/setup/startup', async (req, res) => {
   res.json(await startupService.change(req.body.enabled));
 });
 
-app.post('/api/backends/refresh', async (_req, res) => { backends = demo ? demoBackends : await getBackendInfo(); publisher.setBackends(backends); broadcast(); res.json(backends); });
+app.post('/api/backends/refresh', async (_req, res) => { backends = demo ? demoBackends : await getBackendInfo(); publisher.setBackends(backends); broadcast(); void refreshCoordinatorInfo(); res.json(backends); });
 app.get('/api/discover', async (req, res) => {
   const filter = req.query.backend ? backend(req.query.backend) : undefined;
   const existing = new Set(publisher.sessions().filter(s => !s.forkPending).map(s => `${s.backend}:${s.nativeSessionId}`));
@@ -2292,6 +2302,7 @@ server.listen(port, host, () => {
   // Tasks whose member already finished or failed before this start are collected now.
   if (!demo) for (const item of store.sessions()) groupReplies.statusChanged(item);
   relayNotices.start();
+  void refreshCoordinatorInfo();
   if (!demo) {
     const savedFeishu = feishuSettings();
     if (savedFeishu?.enabled) void feishu.configure(savedFeishu);

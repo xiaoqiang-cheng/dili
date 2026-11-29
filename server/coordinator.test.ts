@@ -56,7 +56,7 @@ test('dispatching delivers a coordinator task, and settled replies trigger one s
   const ids: { member?: string; outsider?: string } = {};
   const { store, coordinator, model, delivered } = setup([
     () => ({ content: '', tool_calls: [{ id: 'bad', function: { name: 'dispatch_task', arguments: JSON.stringify({ participant_ids: [ids.outsider], text: 'x' }) } }, { id: 'ok', function: { name: 'dispatch_task', arguments: JSON.stringify({ participant_ids: [ids.member], text: '实现登录页' }) } }] }),
-    body => { const results = body.messages.filter(item => item.role === 'tool').map(item => String(item.content)); assert.match(results[0]!, /只能派给当前话题的参与者/); assert.match(results[1]!, /前端：已发送/); return { content: '已交给前端。' }; },
+    body => { const results = body.messages.filter(item => item.role === 'tool').map(item => String(item.content)); assert.match(results[0]!, /只能派给当前项目的会话/); assert.match(results[1]!, /前端：已发送/); return { content: '已交给前端。' }; },
     body => { assert.match(String(body.messages[1]!.content), /系统通知：你派给 前端 的任务/); return { content: '前端完成了：登录页已上线。' }; },
   ]);
   t.after(() => store.close());

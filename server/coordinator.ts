@@ -34,13 +34,13 @@ const json = (value: unknown) => clip(JSON.stringify(value, null, 1));
 const proposalId = () => `P-${randomBytes(2).toString('hex')}`;
 
 const TOOLS: LlmTool[] = [
-  { name: 'read_messages', description: '读取当前话题更早的消息（每条截断到 600 字）。before 为消息编号 n（[#n]），返回它之前的消息。', parameters: { type: 'object', properties: { before: { type: 'integer', description: '只返回编号小于它的消息' }, limit: { type: 'integer', description: '条数，默认 20，最多 40' } } } },
-  { name: 'read_message', description: '读取当前话题某条消息的全文。', parameters: { type: 'object', properties: { n: { type: 'integer', description: '消息编号，即 [#n] 里的 n' } }, required: ['n'] } },
+  { name: 'read_messages', description: '读取当前项目更早的消息（每条截断到 600 字）。before 为消息编号 n（[#n]），返回它之前的消息。', parameters: { type: 'object', properties: { before: { type: 'integer', description: '只返回编号小于它的消息' }, limit: { type: 'integer', description: '条数，默认 20，最多 40' } } } },
+  { name: 'read_message', description: '读取当前项目某条消息的全文。', parameters: { type: 'object', properties: { n: { type: 'integer', description: '消息编号，即 [#n] 里的 n' } }, required: ['n'] } },
   { name: 'read_participant_history', description: '读取某个参与者自己会话里最近的对话（含用户直接在它会话里说的话），用于了解它的进度和上下文。', parameters: { type: 'object', properties: { participant_id: { type: 'string' }, limit: { type: 'integer', description: '条数，默认 12，最多 30' } }, required: ['participant_id'] } },
-  { name: 'list_topics', description: '列出用户的其他话题（标题、参与者、最近消息），用于回答跨话题的问题。', parameters: { type: 'object', properties: { query: { type: 'string', description: '按标题或内容筛选，可省略' } } } },
-  { name: 'dispatch_task', description: '把一项工作派给当前话题里的参与者（只在用户要求或同意时使用）。参与者完成后，你会收到通知并负责汇总。', parameters: { type: 'object', properties: { participant_ids: { type: 'array', items: { type: 'string' } }, text: { type: 'string', description: '任务说明：要做什么、验收标准' }, reference_ns: { type: 'array', items: { type: 'integer' }, description: '要一并发给参与者的回答编号 [#n]' } }, required: ['participant_ids', 'text'] } },
-  { name: 'propose_participant', description: '提议让一个现有会话分叉加入话题（contact_id），或新建一个 AI 参与者（backend + title）。需要用户批准后才生效。', parameters: { type: 'object', properties: { contact_id: { type: 'string' }, backend: { type: 'string', enum: ['claude', 'codex', 'dsh', 'pi'] }, title: { type: 'string' }, reason: { type: 'string' } }, required: ['reason'] } },
-  { name: 'list_contacts', description: '列出可以拉进话题的现有会话（id、名称、后端、工作目录）。', parameters: { type: 'object', properties: { query: { type: 'string' } } } },
+  { name: 'list_topics', description: '列出用户的其他项目（标题、会话、最近消息），用于回答跨项目的问题。', parameters: { type: 'object', properties: { query: { type: 'string', description: '按标题或内容筛选，可省略' } } } },
+  { name: 'dispatch_task', description: '把一项工作派给当前项目里的会话（只在用户要求或同意时使用）。参与者完成后，你会收到通知并负责汇总。', parameters: { type: 'object', properties: { participant_ids: { type: 'array', items: { type: 'string' } }, text: { type: 'string', description: '任务说明：要做什么、验收标准' }, reference_ns: { type: 'array', items: { type: 'integer' }, description: '要一并发给参与者的回答编号 [#n]' } }, required: ['participant_ids', 'text'] } },
+  { name: 'propose_participant', description: '提议让一个现有会话分叉加入项目（contact_id），或新建一个 AI 会话（backend + title）。需要用户批准后才生效。', parameters: { type: 'object', properties: { contact_id: { type: 'string' }, backend: { type: 'string', enum: ['claude', 'codex', 'dsh', 'pi'] }, title: { type: 'string' }, reason: { type: 'string' } }, required: ['reason'] } },
+  { name: 'list_contacts', description: '列出可以拉进项目的现有会话（id、名称、后端、工作目录）。', parameters: { type: 'object', properties: { query: { type: 'string' } } } },
 ];
 
 /** Dili's own topic coordinator: a thin tool-calling loop over Dili's topic
@@ -169,7 +169,7 @@ export class Coordinator {
       }
       case 'read_participant_history': {
         const member = this.members(groupId).find(item => item.id === args.participant_id);
-        if (!member) return '这个参与者不在当前话题里';
+        if (!member) return '这个会话不在当前项目里';
         const transcript = await this.options.readTranscript(member);
         const turns = transcript.messages.filter(item => !item.tool && item.text.trim()).slice(-int(args.limit, 12, 30));
         return json({ participant: member.title, status: member.status, turns: turns.map(item => ({ role: item.role === 'user' ? '用户' : member.title, text: clip(item.text, 800) })) });
@@ -189,7 +189,7 @@ export class Coordinator {
         const members = this.members(groupId);
         const ids = Array.isArray(args.participant_ids) ? [...new Set(args.participant_ids.filter((id): id is string => typeof id === 'string'))] : [];
         const recipients = ids.map(id => members.find(item => item.id === id)).filter((item): item is Session => !!item);
-        if (!recipients.length || recipients.length !== ids.length) return '参与者 id 无效：只能派给当前话题的参与者（用参与者列表里的 id）';
+        if (!recipients.length || recipients.length !== ids.length) return '参与者 id 无效：只能派给当前项目的会话（用参与者列表里的 id）';
         const text = typeof args.text === 'string' ? args.text.trim() : '';
         if (!text) return '任务说明不能为空';
         const references = (Array.isArray(args.reference_ns) ? args.reference_ns : []).filter(Number.isInteger).map(n => store.messageAt(groupId, n as number))
@@ -200,7 +200,7 @@ export class Coordinator {
         const results = await Promise.all(store.deliveries().filter(item => item.messageId === task.id).map(async delivery => {
           const member = store.session(delivery.sessionId)!;
           try { await this.options.deliver(delivery.id); return `${member.title}：已发送`; }
-          catch (cause) { return `${member.title}：未发送（${cause instanceof Error ? cause.message : '投递失败'}），用户可在话题里重试`; }
+          catch (cause) { return `${member.title}：未发送（${cause instanceof Error ? cause.message : '投递失败'}），用户可在项目题里重试`; }
         }));
         state.actions.push(`已派给 ${recipients.map(item => item.title).join('、')}`);
         return results.join('\n');
@@ -213,7 +213,7 @@ export class Coordinator {
         if (typeof args.contact_id === 'string' && args.contact_id) {
           const contact = store.session(args.contact_id);
           if (!contact || contact.archived) return '没有这个会话（用 list_contacts 查 id）';
-          if (contact.groupId === groupId) return '这个会话已经在话题里';
+          if (contact.groupId === groupId) return '这个会话已经在项目里';
           const backend = this.options.backends().find(item => item.id === contact.backend);
           if (!backend?.capabilities.fork || !contact.nativeSessionId || contact.forkPending) return `${contact.title} 目前无法分叉（后端不支持或会话尚未启动过），可以改为新建 AI`;
           proposal = { id: proposalId(), status: 'pending', reason, fork: { contactId: contact.id, title: contact.title } };
@@ -225,7 +225,7 @@ export class Coordinator {
           const cwd = this.members(groupId)[0]?.cwd ?? this.options.store.group(groupId)?.workspace ?? this.options.defaultCwd();
           proposal = { id: proposalId(), status: 'pending', reason, create: { backend, title, cwd } };
         }
-        store.addCoordinatorMessage(groupId, { text: proposal.fork ? `提议把「${proposal.fork.title}」分叉加入话题：${reason}` : `提议新建 ${proposal.create!.backend} 参与者「${proposal.create!.title}」：${reason}`, proposal });
+        store.addCoordinatorMessage(groupId, { text: proposal.fork ? `提议把「${proposal.fork.title}」分叉加入项目：${reason}` : `提议新建 ${proposal.create!.backend} 参与者「${proposal.create!.title}」：${reason}`, proposal });
         state.proposed++;
         this.options.onChange();
         state.actions.push(`已提议 ${proposal.id}`);

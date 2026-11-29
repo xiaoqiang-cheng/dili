@@ -45,7 +45,7 @@ export interface ImHubOptions {
 
 const LABEL: Record<ImChannelKind, string> = { weixin: '微信', feishu: '飞书' };
 const PAIR_TTL = 10 * 60_000, MAX_TEXT = 1800;
-const HELP = ['嘀哩指令：', '/话题 列出话题', '/切换 序号或标题 切换当前话题', '/新话题 标题 新建话题并切换', '/当前 查看当前话题', '同意 P-xxxx / 拒绝 P-xxxx 处理嘀哩的提议', '其他消息都会发给当前话题里的嘀哩。'].join('\n');
+const HELP = ['嘀哩指令：', '/项目 列出项目', '/切换 序号或标题 切换当前项目', '/新项目 标题 新建项目并切换', '/当前 查看当前项目', '同意 P-xxxx / 拒绝 P-xxxx 处理嘀哩的提议', '其他消息都会发给当前话题里的嘀哩。'].join('\n');
 
 /** IM text is plain: drop Markdown markers that would show up literally. */
 export function plainText(markdown: string): string {
@@ -83,10 +83,10 @@ export function parseCommand(text: string): ImCommand | null {
   if (!command) return null;
   const [, name, arg = ''] = command;
   if (['帮助', 'help', '?', '？'].includes(name!)) return { type: 'help' };
-  if (['话题', 'topics', '列表'].includes(name!)) return { type: 'list' };
+  if (['项目', '话题', 'topics', '列表'].includes(name!)) return { type: 'list' };
   if (['当前', 'current'].includes(name!)) return { type: 'current' };
   if (['切换', 'switch'].includes(name!) && arg.trim()) return { type: 'switch', target: arg.trim() };
-  if (['新话题', 'new'].includes(name!) && arg.trim()) return { type: 'new', title: arg.trim().slice(0, 120) };
+  if (['新项目', '新话题', 'new'].includes(name!) && arg.trim()) return { type: 'new', title: arg.trim().slice(0, 120) };
   return { type: 'help' };
 }
 
@@ -132,7 +132,7 @@ export class ImHub {
         binding = { ...binding, owners: [...binding.owners, message.senderId], pairCode: undefined };
         this.options.saveBinding(message.channel, binding);
         this.options.onChange();
-        await this.reply(message, `已绑定。之后你在这里说的话会发给 Dili 话题里的嘀哩。\n\n${HELP}`);
+        await this.reply(message, `已绑定。之后你在这里说的话会发给 Dili 项目里的嘀哩。\n\n${HELP}`);
       }
       return;
     }
@@ -165,17 +165,17 @@ export class ImHub {
       case 'help': return HELP;
       case 'list': {
         const topics = this.topics().slice(0, 20);
-        return topics.length ? ['话题：', ...topics.map((topic, index) => `${index + 1}. ${topic.title}${topic.id === current ? '（当前）' : ''}`), '回复「/切换 序号」切换。'].join('\n') : '还没有话题，发一条消息就会新建一个。';
+        return topics.length ? ['项目：', ...topics.map((topic, index) => `${index + 1}. ${topic.title}${topic.id === current ? '（当前）' : ''}`), '回复「/切换 序号」切换。'].join('\n') : '还没有话题，发一条消息就会新建一个。';
       }
       case 'current': {
         const topic = current ? store.group(current) : undefined;
-        return topic ? `当前话题：${topic.title}` : '还没有当前话题，发一条消息就会新建一个。';
+        return topic ? `当前项目：${topic.title}` : '还没有当前项目，发一条消息就会新建一个。';
       }
       case 'switch': {
         const topics = this.topics();
         const index = /^\d+$/.test(command.target) ? Number(command.target) - 1 : -1;
         const topic = topics[index] ?? topics.find(item => item.title === command.target) ?? topics.find(item => item.title.includes(command.target));
-        if (!topic) return '没有找到这个话题，回复「/话题」查看列表。';
+        if (!topic) return '没有找到这个项目，回复「/项目」查看列表。';
         select(topic.id);
         return `已切换到：${topic.title}`;
       }
@@ -185,7 +185,7 @@ export class ImHub {
         return `已新建并切换到：${topic.title}`;
       }
       case 'decide': {
-        if (!current) return '当前没有话题。';
+        if (!current) return '当前没有项目。';
         try {
           const result = await this.options.decideProposal(current, command.proposalId, command.approve);
           return result.proposal?.status === 'approved' ? `已同意：${result.proposal.result ?? ''}` : result.proposal?.status === 'failed' ? `加入失败：${result.proposal.result ?? ''}` : '已拒绝。';

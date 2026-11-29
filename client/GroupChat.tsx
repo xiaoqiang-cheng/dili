@@ -7,7 +7,7 @@ import GroupImages from './GroupImages';
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Eye, FolderKanban, Pin, UserPlus, Maximize2, Minimize2, FolderGit2, FolderOpen, FolderPlus, GitMerge, RotateCcw, Trash2, ArrowLeft, ArrowRight, AtSign, Check, ChevronDown, ChevronUp, Columns3, LoaderCircle, MessageSquare, Plus, Quote, Send, Settings2, Share2, UserMinus, UsersRound, X } from 'lucide-react';
 import type { AgentChatSnapshot } from '../shared/chat';
-import type { Delivery, Group, GroupDetail, GroupMessage, Session, TopicProposal, WorktreeStatus } from '../shared/types';
+import type { CoordinatorInfo, Delivery, Group, GroupDetail, GroupMessage, Session, TopicProposal, WorktreeStatus } from '../shared/types';
 import { api } from './api';
 import { BackendAvatar, StatusBadge } from './App';
 import { relativeTime } from './format';
@@ -18,6 +18,7 @@ import TerminalPane from './TerminalPane';
 import { useCompactLayout } from './useCompactLayout';
 import './group-chat.css';
 import { useInputHistory } from './input-history';
+import CoordinatorAvatar from './CoordinatorAvatar';
 import { continuesPrevious } from './topics';
 import { t } from '../shared/i18n';
 
@@ -148,7 +149,9 @@ function MemberPane({ member, chatCapable, open }: { member: Session; chatCapabl
   </section>;
 }
 
-export default function GroupChat({ candidates = [], invite, active = true, onShare, group, detail, members, demo, busy, chatCapable, post, deliver, cancel, open, confirmReplace, loadOlder, loadingOlder, readSource, resolveDelivery, addMember, editGroup, editWorkspacePermissions, removeMember, markRead, back, openWorkspace, notify }: {
+export default function GroupChat({ coordinator, candidates = [], invite, active = true, onShare, group, detail, members, demo, busy, chatCapable, post, deliver, cancel, open, confirmReplace, loadOlder, loadingOlder, readSource, resolveDelivery, addMember, editGroup, editWorkspacePermissions, removeMember, markRead, back, openWorkspace, notify }: {
+  /** 嘀哩's current agent, for its avatar; null until an API is configured. */
+  coordinator?: CoordinatorInfo | null;
   /** Contacts outside the project that @ can fork in. */
   candidates?: Session[];
   invite?: (source: Session) => Promise<Session | null>;
@@ -462,9 +465,9 @@ export default function GroupChat({ candidates = [], invite, active = true, onSh
       const long = message.kind === 'reply' && (message.text.length > 900 || message.text.split('\n').length > 14);
       const isMember = message.kind === 'reply' || message.kind === 'result';
       const agent = message.agent === 'coordinator';
-      if (agent && message.pending) return <div className="group-live coordinator-thinking" key={message.id} aria-live="polite"><span className="message-avatar coordinator-avatar" aria-hidden="true">嘀</span><div className="message-body"><div className="message-heading"><strong>{t('coordinator.name')}</strong><span className="message-kind">{t('coordinator.thinking')}</span></div><div className="bubble group-typing"><i /><i /><i /></div></div></div>;
+      if (agent && message.pending) return <div className="group-live coordinator-thinking" key={message.id} aria-live="polite"><span className="message-avatar"><CoordinatorAvatar coordinator={coordinator} /></span><div className="message-body"><div className="message-heading"><strong>{t('coordinator.name')}</strong><span className="message-kind">{t('coordinator.thinking')}</span></div><div className="bubble group-typing"><i /><i /><i /></div></div></div>;
       return <article id={`group-message-${message.id}`} tabIndex={-1} key={message.id} className={`group-message kind-${message.kind}${agent ? ' coordinator' : ''}${continued ? ' continued' : ''} ${message.senderId || agent ? '' : 'mine'}${message.failed ? ' failed' : ''}${message.pending ? ' pending' : ''}`}>
-        {agent ? <span className="message-avatar coordinator-avatar" aria-hidden="true">嘀</span> : sender ? <button className="message-avatar member-avatar-link" aria-label={`打开 ${sender.title} 的私聊`} onClick={() => open(sender.id, true)}><BackendAvatar backend={sender.backend} small /></button> : <span className="message-avatar">{message.senderId ? <MessageSquare size={16} /> : '我'}</span>}
+        {agent ? <span className="message-avatar"><CoordinatorAvatar coordinator={coordinator} /></span> : sender ? <button className="message-avatar member-avatar-link" aria-label={`打开 ${sender.title} 的私聊`} onClick={() => open(sender.id, true)}><BackendAvatar backend={sender.backend} small /></button> : <span className="message-avatar">{message.senderId ? <MessageSquare size={16} /> : '我'}</span>}
         <div className="message-body">
           <div className="message-heading"><strong>{message.senderName || '我'}</strong><span className="message-kind">{agent ? (message.proposal ? t('coordinator.proposal') : message.kind === 'task' ? t('coordinator.dispatched') : message.failed ? t('coordinator.failed') : t('coordinator.role')) : message.via ? (message.kind === 'reply' ? '会话中的回复' : '在会话中') : message.kind === 'task' ? '发言' : message.failed ? '回复失败' : message.pending ? '仍在工作…' : message.kind === 'reply' ? '回复' : message.kind === 'result' ? '结果' : ''}</span>{message.via && message.kind !== 'reply' && <button className="text-button message-via" onClick={() => open(message.via!, true)}>{membersById.get(message.via)?.title ?? '参与者'} 的会话</button>}{message.channel && <span className="message-channel">{t(message.channel === 'weixin' ? 'im.fromWeixin' : 'im.fromFeishu')}</span>}<time>{relativeTime(message.createdAt)}</time></div>
           <div className="bubble">
@@ -586,6 +589,7 @@ export default function GroupChat({ candidates = [], invite, active = true, onSh
     </div>
     {!compact && membersAside && <aside className="topic-members" aria-label={t('topic.members', { count: activeMembers.length })}>
       <h3>{t('topic.members', { count: activeMembers.length })}</h3>
+      <div className="topic-coordinator-row" title={coordinator ? `${t('coordinator.name')} · ${coordinator.model}` : t('coordinator.notReady')}><span className="topic-member-avatar"><CoordinatorAvatar coordinator={coordinator} small /></span><span className="topic-member-text"><strong>{t('coordinator.name')}</strong><small>{coordinator ? `${t('coordinator.role')} · ${coordinator.model}` : t('coordinator.notReady')}</small></span></div>
       <ul>{activeMembers.map(member => <li key={member.id} className={only === member.id ? 'selected' : ''}>
         <button className="topic-member" onClick={() => open(member.id, true)} title={`打开 ${member.title} 的会话`}><span className="topic-member-avatar"><BackendAvatar backend={member.backend} small /><i className={`presence ${member.status === 'running' ? 'working' : member.running ? 'online' : 'offline'}`} /></span><span className="topic-member-text"><strong>{member.title}</strong><StatusBadge session={member} />{member.report && <small className={`topic-member-report ${member.report.outcome}`} title={member.report.summary}>{t(member.report.outcome === 'succeeded' ? 'topic.reportDone' : 'topic.reportFailed')} · {member.report.summary.replace(/\s+/g, ' ').slice(0, 60)}</small>}</span></button>
         <button className="icon-button" aria-pressed={only === member.id} aria-label={`只看 ${member.title}`} title={`只看 ${member.title}`} onClick={() => { setOnly(current => current === member.id ? null : member.id); setSplit(false); }}><Eye size={13} /></button>

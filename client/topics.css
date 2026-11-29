@@ -5,18 +5,19 @@
 .topic-board-head h2 svg { color: var(--accent); }
 
 /* Channel sidebar: categories are working directories, rows are `# name`. */
-.topic-channels { display: flex; flex-direction: column; gap: 10px; padding: 8px 6px 12px; }
+.topic-channels { display: flex; flex-direction: column; gap: 2px; padding: 6px 6px 12px; }
 .topic-category ul { margin: 0; padding: 0; list-style: none; }
 .topic-category-head { display: flex; align-items: center; gap: 3px; width: 100%; padding: 4px 6px; border: 0; background: transparent; color: var(--faint); font: inherit; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; text-align: left; cursor: pointer; }
 .topic-category-head:hover { color: var(--muted); }
 .topic-category-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topic-channel { position: relative; border-radius: 6px; }
-.topic-channel-main { display: flex; align-items: center; gap: 6px; width: 100%; height: 32px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
+.topic-channel-main { display: flex; align-items: center; gap: 6px; width: 100%; height: 30px; padding: 0 8px 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font: inherit; font-size: 13.5px; font-weight: 600; text-align: left; cursor: pointer; }
 .topic-channel-main:hover { background: var(--hover); color: var(--text); }
-.topic-channel.active > .topic-channel-main { background: var(--selected-bg); color: var(--text); font-weight: 600; }
-.topic-channel.unread > .topic-channel-main { color: var(--text); font-weight: 600; }
+.topic-channel.active > .topic-channel-main { background: var(--selected-bg); }
+.topic-channel.unread > .topic-channel-main .topic-channel-name { color: var(--accent); }
 .topic-channel.unread::before { content: ''; position: absolute; left: -6px; top: 12px; width: 4px; height: 8px; border-radius: 0 4px 4px 0; background: var(--text); }
-.topic-channel-hash { flex-shrink: 0; color: var(--faint); }
+.topic-channel-hash { flex-shrink: 0; color: var(--accent); }
+.topic-channel.no-root .topic-channel-hash { color: var(--warning-text, #c77700); }
 .topic-channel-name { overflow: hidden; flex: 1; min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
 .topic-channel-pin { flex-shrink: 0; color: var(--faint); }
 .topic-channel-working { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); animation: topic-pulse 1.4s ease-in-out infinite; }
@@ -28,8 +29,8 @@
 .topic-channel:hover > .topic-channel-actions, .topic-channel:focus-within > .topic-channel-actions { display: flex; }
 .topic-channel-actions .icon-button { width: 24px; height: 24px; }
 @media (pointer: coarse) { .topic-channel-actions { display: none !important; } .topic-channel-main { height: 40px; } }
-.topic-channel-members { margin: 2px 0 6px 18px !important; }
-.topic-channel-members button { display: flex; align-items: center; gap: 7px; width: 100%; height: 28px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
+.topic-channel-members { margin: 0 0 2px 20px !important; }
+.topic-channel-members button { display: flex; align-items: center; gap: 7px; width: 100%; height: 26px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
 .topic-channel-members button:hover { background: var(--hover); color: var(--text); }
 .topic-channel-members .topic-channel-member-name { overflow: hidden; flex: 1; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -159,3 +160,27 @@
 .topic-scratch .topic-assign { width: 24px; height: 24px; opacity: 0; }
 .topic-session-row:hover .topic-assign, .topic-session-row:focus-within .topic-assign { opacity: 1; }
 @media (pointer: coarse) { .topic-scratch .topic-assign { opacity: 1; } }
+
+/* Project tree: a quieter, tighter layout. */
+.topic-project { padding-bottom: 6px; }
+.topic-project + .topic-project { margin-top: 4px; border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent); padding-top: 6px; }
+.topic-project-root { display: block; margin: -3px 0 2px 46px; overflow: hidden; font-size: 11px; color: var(--faint); text-overflow: ellipsis; white-space: nowrap; }
+.topic-project.no-root .topic-project-root { color: var(--warning-text, #c77700); }
+.topic-worktree-head { display: flex; align-items: center; gap: 4px; margin: 3px 0 0 24px; color: var(--faint); font-size: 11px; }
+.topic-coordinator-line button { color: var(--text); }
+.topic-coordinator-line .coordinator-avatar.small { width: 20px; height: 20px; border-radius: 6px; font-size: 11px; }
+.topic-row-note { margin-left: auto; max-width: 42%; overflow: hidden; color: var(--faint); font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; }
+.topic-session-row .topic-channel-unread { margin-left: 4px; }
+.topic-scratch { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+.topic-scratch .topic-category-head { padding: 4px 6px; }
+.topic-scratch p { margin: 0 8px 4px 24px; font-size: 11px; color: var(--faint); }
+.topic-scratch .topic-channel-members { margin-left: 20px !important; }
+/* 嘀哩 on the backend it borrows. */
+.coordinator-avatar.as-backend { position: relative; display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: none; }
+.coordinator-avatar.as-backend .backend-avatar { width: 100%; height: 100%; }
+.coordinator-avatar.as-backend .coordinator-mark { position: absolute; right: -4px; bottom: -4px; display: grid; place-items: center; width: 15px; height: 15px; border: 2px solid var(--bg); border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: 8px; font-style: normal; font-weight: 700; line-height: 1; }
+.coordinator-avatar.small { width: 24px; height: 24px; border-radius: 8px; font-size: 12px; }
+.coordinator-avatar.as-backend.small .coordinator-mark { width: 12px; height: 12px; right: -3px; bottom: -3px; font-size: 7px; border-width: 1.5px; }
+.topic-coordinator-row { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; min-width: 0; margin: 0 0 6px; padding: 5px 6px 8px; border-bottom: 1px solid var(--line); cursor: default; }
+.topic-coordinator-row .topic-member-text { flex: 1; }
+.topic-coordinator-row small { display: block; overflow: hidden; font-size: 11px; color: var(--faint); text-overflow: ellipsis; white-space: nowrap; }
