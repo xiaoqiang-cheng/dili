@@ -1020,3 +1020,12 @@ select { height: 34px; padding: 0 28px 0 10px; border: 1px solid var(--line-stro
 .coordinator-settings-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 10px; align-items: end; margin: 8px 0 4px; }
 .coordinator-settings-form select, .coordinator-settings-form input { width: 100%; min-width: 0; }
 @media (max-width: 640px) { .coordinator-settings-form { grid-template-columns: 1fr; } }
+
+/* Diffs inside tool cards, annotatable like the workspace diff. */
+.tool-diff { display: grid; gap: 8px; padding: 8px 10px 10px; }
+.tool-diff-file { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.tool-diff-file > header { display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-bottom: 1px solid var(--line); background: var(--subtle); font-size: 12px; }
+.tool-diff-file > header bdi { overflow: hidden; flex: 1; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; text-overflow: ellipsis; white-space: nowrap; }
+.tool-diff .diff-view { max-height: 420px; overflow: auto; }
+.diff-resolved-bar { display: flex; gap: 12px; padding: 4px 10px; border-bottom: 1px solid var(--line); background: var(--subtle); font-size: 12px; }
+.diff-note-lost { color: var(--warning-text, #c77700); }

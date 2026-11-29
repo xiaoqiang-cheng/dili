@@ -248,3 +248,5 @@
 .topic-worktree .topic-channel-members { margin-left: 0 !important; }
 .topic-project-add { position: relative; }
 .topic-project-add .dropdown-menu { top: 26px; right: 0; width: 170px; }
+
+.topic-worktree-summary { margin-left: 6px; overflow: hidden; color: var(--faint); font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }

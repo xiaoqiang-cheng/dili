@@ -2,6 +2,7 @@ import { transcriptViews } from './chat-view-cache';
 import { PaneToolOverflow, SessionToolbar, useSessionChrome } from './SessionToolbar';
 import { foldSteps, readToolDisplay, TOOL_DISPLAY_KEY, type ToolDisplay } from './chat-fold';
 import { StepGroup, ToolDisplayButton } from './StepGroup';
+import ToolDiff, { toolDiffText } from './ToolDiff';
 import { readLocalPreference, writeLocalPreference } from './ui';
 import './chat-presentation.css';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -266,15 +267,13 @@ export default function ConversationPane({ session, onTerminal, onSelection, all
             <div className="chat-message-heading conversation-message-meta"><strong>{message.role === 'user' ? '你' : backendName[session.backend]}</strong>{messageTime(message.createdAt) && <time dateTime={message.createdAt}>{messageTime(message.createdAt)}</time>}{!message.tool && <MessageCopy text={message.text} />}</div>
             {message.tool ? <details className={`conversation-tool codex-tool ${message.tool.status === 'error' ? 'failed' : ''}`}>
               <summary><ChevronRight size={13} />{message.tool.status === 'running' ? <LoaderCircle size={13} className="spin" /> : message.tool.status === 'error' ? <CircleAlert size={13} /> : <Check size={13} />}<span>{message.tool.name}</span><small>{message.tool.status === 'running' ? '执行中' : message.tool.status === 'error' ? '失败' : '已完成'}</small></summary>
-              {message.tool.args && <pre>{message.tool.args}</pre>}
-              {message.tool.result && <pre className="conversation-tool-output">{message.tool.result}</pre>}
+              {(() => { const diff = toolDiffText(message.tool!.name, message.tool!.args ?? '', message.tool!.result); return diff ? <ToolDiff sessionId={session.id} diff={diff} /> : <>{message.tool!.args && <pre>{message.tool!.args}</pre>}{message.tool!.result && <pre className="conversation-tool-output">{message.tool!.result}</pre>}</>; })()}
             </details> : <div className="chat-message-body conversation-text">{message.role === 'assistant' ? <Markdown text={message.text} /> : message.text}</div>}
           </li>)(segment.item) : <StepGroup as="li" key={segment.key} segment={segment} render={message => <li key={message.id} data-message-id={message.id} tabIndex={message.role === 'user' ? -1 : undefined} className={`chat-message chat-${message.role} conversation-message from-${message.role}${message.tool ? ' conversation-tool-message' : ''}${message.id === highlightedInput ? ' conversation-message-highlighted' : ''}`}>
             <div className="chat-message-heading conversation-message-meta"><strong>{message.role === 'user' ? '你' : backendName[session.backend]}</strong>{messageTime(message.createdAt) && <time dateTime={message.createdAt}>{messageTime(message.createdAt)}</time>}{!message.tool && <MessageCopy text={message.text} />}</div>
             {message.tool ? <details className={`conversation-tool codex-tool ${message.tool.status === 'error' ? 'failed' : ''}`}>
               <summary><ChevronRight size={13} />{message.tool.status === 'running' ? <LoaderCircle size={13} className="spin" /> : message.tool.status === 'error' ? <CircleAlert size={13} /> : <Check size={13} />}<span>{message.tool.name}</span><small>{message.tool.status === 'running' ? '执行中' : message.tool.status === 'error' ? '失败' : '已完成'}</small></summary>
-              {message.tool.args && <pre>{message.tool.args}</pre>}
-              {message.tool.result && <pre className="conversation-tool-output">{message.tool.result}</pre>}
+              {(() => { const diff = toolDiffText(message.tool!.name, message.tool!.args ?? '', message.tool!.result); return diff ? <ToolDiff sessionId={session.id} diff={diff} /> : <>{message.tool!.args && <pre>{message.tool!.args}</pre>}{message.tool!.result && <pre className="conversation-tool-output">{message.tool!.result}</pre>}</>; })()}
             </details> : <div className="chat-message-body conversation-text">{message.role === 'assistant' ? <Markdown text={message.text} /> : message.text}</div>}
           </li>} />)}
           {localPending && !transcript!.messages.some(message => message.role === 'user' && message.text === localPending.text) && <li className="chat-message chat-user conversation-message from-user pending" aria-busy={localActivity?.phase === 'sending' || undefined}>

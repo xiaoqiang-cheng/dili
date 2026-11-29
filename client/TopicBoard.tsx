@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Ellipsis, FileDiff, FolderGit2, FolderKanban, FolderMinus, GitFork, GitMerge, LoaderCircle, MessageSquare, Pencil, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react';
+import type { WorktreeStatus } from '../shared/types';
 import type { AppState, Backend, CoordinatorInfo, CoordinatorSource, Group, GroupMessage, Session } from '../shared/types';
 import { projectCoordinator } from '../shared/coordinator-model';
 import { groupGlyph, sessionGlyph } from './session-state';
@@ -38,6 +39,21 @@ function sessionLine(session: Session): ReactNode {
   return session.lastUserInput || session.statusDetail || (session.nativeSessionId ? t('topic.sessionReady') : t('topic.sessionNew'));
 }
 const worktreeName = (branch: string) => { const parts = branch.split('/'); return parts.length >= 3 && parts[0] === 'dili' ? parts.slice(2).join('/') : branch; };
+const PINS_KEY = 'dili.worktree-pins';
+const readPins = (): Set<string> => { try { const value = JSON.parse(localStorage.getItem(PINS_KEY) ?? '[]'); return new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []); } catch { return new Set(); } };
+
+/** The git summary of one worktree, read lazily and refreshed when its sessions change. */
+function WorktreeSummary({ inside, stateKey }: { inside: Session; stateKey: string }) {
+  const [status, setStatus] = useState<WorktreeStatus | null>(null);
+  useEffect(() => {
+    let live = true;
+    api<WorktreeStatus>(`/sessions/${inside.id}/worktree`).then(value => { if (live) setStatus(value); }).catch(() => { if (live) setStatus(null); });
+    return () => { live = false; };
+  }, [inside.id, stateKey]);
+  if (!status) return null;
+  const parts = [status.merged && !status.ahead ? t('topic.worktreeMerged') : t('topic.worktreeAhead', { count: status.ahead }), ...(status.uncommitted ? [t('topic.worktreeUncommitted', { count: status.uncommitted })] : []), ...(status.behind ? [t('topic.worktreeBehind', { count: status.behind })] : [])];
+  return <small className="topic-worktree-summary" title={parts.join(' · ')}>{parts.join(' · ')}</small>;
+}
 
 /** A row's "…" menu: the same actions as the session card, in the tree. */
 function RowMenu({ label, icon, items }: { label: string; icon?: ReactNode; items: { label: string; icon: ReactNode; onSelect: () => void; disabled?: boolean; title?: string }[] }) {
@@ -62,6 +78,8 @@ export function TopicList({ topics, sessions, coordinator, activeId, query, open
   actions: SessionActions;
 }) {
   const [folded, setFolded] = useState(readFolded);
+  const [pins, setPins] = useState(readPins);
+  const togglePin = (key: string) => setPins(current => { const next = new Set(current); if (next.has(key)) next.delete(key); else next.add(key); try { localStorage.setItem(PINS_KEY, JSON.stringify([...next])); } catch { /* a convenience */ } return next; });
   // Only the row being assigned renders its project menu: a long loose list stays light.
   const [assigning, setAssigning] = useState<string | null>(null);
   const toggle = (key: string) => setFolded(current => {
@@ -114,7 +132,7 @@ export function TopicList({ topics, sessions, coordinator, activeId, query, open
         const projectGlyph = groupGlyph(members);
         const working = projectGlyph === 'working';
         const waiting = projectGlyph === 'needs-you' || projectGlyph === 'failed';
-        const trees = sessionsByWorktree(members);
+        const trees = [...sessionsByWorktree(members)].sort((a, b) => Number(!!b.branch && pins.has(`${topic.id}:${b.branch}`)) - Number(!!a.branch && pins.has(`${topic.id}:${a.branch}`)));
         return <section key={topic.id} className={`topic-channel topic-project${active ? ' active' : ''}${topic.unread ? ' unread' : ''}${topic.workspace ? '' : ' no-root'}`}>
           <button className="topic-channel-main" aria-current={active ? 'true' : undefined} title={`${topic.workspace ?? t('topic.noRoot')}\n${topicPreview(topic)}\n${bot ? `${t('coordinator.name')} · ${bot.model}` : t('coordinator.notReady')}`} onClick={() => open(topic.id)}>
             <span role="button" tabIndex={-1} className="topic-fold" aria-label={t(closed ? 'topic.expand' : 'topic.collapse', { name: topic.title })} onClick={event => { event.stopPropagation(); toggle(topic.id); }}>{closed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}</span>
@@ -143,14 +161,17 @@ export function TopicList({ topics, sessions, coordinator, activeId, query, open
             const inside = tree.sessions[0];
             const name = worktreeName(tree.branch);
             const busy = tree.sessions.some(item => item.running);
+            const pinKey = `${topic.id}:${tree.branch}`;
+            const pinned = pins.has(pinKey);
             const treeState = groupGlyph(tree.sessions);
             return <div key={tree.key} className="topic-worktree">
               <div className="topic-worktree-row">
-                <button className="topic-worktree-head" title={`${tree.branch}\n${inside.worktree?.path ?? ''}`} onClick={() => actions.openWorktree(inside)}><FolderGit2 size={12} /><span className="topic-worktree-name">{name}</span>{treeState !== 'idle' && <i className={`topic-session-state glyph-${treeState}`} aria-label={t(`glyph.${treeState}`)} />}<small>{t('topic.worktreeSessions', { count: tree.sessions.length })}</small></button>
+                <button className="topic-worktree-head" title={`${tree.branch}\n${inside.worktree?.path ?? ''}`} onClick={() => actions.openWorktree(inside)}><FolderGit2 size={12} /><span className="topic-worktree-name">{name}</span>{pinned && <Pin size={10} className="topic-channel-pin" aria-label={t('topic.unpin')} />}{treeState !== 'idle' && <i className={`topic-session-state glyph-${treeState}`} aria-label={t(`glyph.${treeState}`)} />}<WorktreeSummary inside={inside} stateKey={tree.sessions.map(item => `${item.id}:${item.status}:${item.lastActivity}`).join(',')} /><small>{t('topic.worktreeSessions', { count: tree.sessions.length })}</small></button>
                 <button className="icon-button" aria-label={t('topic.worktreeAdd')} title={t('topic.worktreeAdd')} onClick={() => actions.joinWorktree(topic, inside)}><Plus size={13} /></button>
                 <RowMenu label={t('topic.worktreeMenu', { name })} items={[
                   { label: t('topic.worktreeDiff'), icon: <FileDiff size={14} />, onSelect: () => actions.openWorktree(inside) },
                   { label: t('topic.worktreeAdd'), icon: <Plus size={14} />, onSelect: () => actions.joinWorktree(topic, inside) },
+                  { label: t(pinned ? 'topic.worktreeUnpin' : 'topic.worktreePin'), icon: pinned ? <PinOff size={14} /> : <Pin size={14} />, onSelect: () => togglePin(pinKey) },
                   { label: t('topic.worktreeMerge'), icon: <GitMerge size={14} />, onSelect: () => actions.mergeWorktree(inside) },
                   { label: t('topic.worktreeRemove'), icon: <Trash2 size={14} />, onSelect: () => actions.removeWorktree(inside, tree.sessions.length), disabled: busy, title: busy ? t('topic.worktreeBusy') : undefined },
                 ]} />

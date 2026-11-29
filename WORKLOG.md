@@ -15,6 +15,15 @@
 - 验证：`server/coordinator.test.ts` 新增 2 项（路由成功 / 反问 / 无模型；hub 的未固定、反问不投递、固定与取消、回退）；`npm test` 全量通过；`tests/topics.spec.ts` 通过。
 - 未做：IM 里的审批提醒仍按“聊天最近交给的项目”推送；多设备同一聊天的固定状态按渠道绑定保存。
 
+## 2026-11-30：回复里的文件改动卡片带 diff 并可批注；批注跟随行移动、已发送可折叠；工作树起点 / 摘要 / 置顶
+
+- `client/ToolDiff.tsx` + `client/synth-diff.ts`：工具卡片里凡是 unified diff（Codex 文件修改、apply_patch）直接按文件渲染 diff；Claude / Pi 的 Edit、Write 调用从 before / after 现场合成 unified diff（行级 LCS，4000 行以上退化为整段替换）。每个文件都可以按行批注，批注与工作区 diff 共用一套，默认目标就是这个会话。
+- `client/useDiffReview.tsx`：从 `WorkspacePreview` 抽出的批注 hook，两处共用。发送后批注标记 `resolvedAt` 保留（折叠为“显示已发送的 N 条”），不再直接清空；可“清除已发送”。
+- `anchorNotes()`：diff 刷新后，记住的行文本若不在原行号上，就在 ±40 行内找同文本的行重新锚定，并标“行已移动 +N”；找不到时留在原行号并标“原行已不在 diff 里”。
+- 工作树：新建时可选起点（任意分支 / 标签 / 提交，默认项目 HEAD；`GET /api/groups/:id/branches` 给候选）；工作树行显示“领先 N · M 处未提交 · 落后 K / 已合并”（按行懒加载，会话状态变化时刷新）；可置顶工作树（本机 localStorage）。
+- 三问：1）diff 识别只看文本形态与通用的工具输入字段名，不按后端分支。2）合成的 diff 只在工具输入自带 before / after 时出现；其它工具保持原样。3）工作树摘要来自 git 状态接口；起点无效时服务端拒绝并说明。
+- 验证：`synth-diff.test.ts` 4 项、`tool-diff.test.ts`、`diff-notes.test.ts` 新增锚定与已解决；浏览器 diff-review / codex-chat / native-chat / conversation / topics / panels / preview-workspace 回归。
+
 ## 2026-11-30：统一状态字形、重新启动芯片、能力灰显给原因（对齐清单 2–3，含 4 的一部分）
 
 - `client/session-state.ts`：`sessionGlyph()` 把七种 `SessionStatus` 收敛成六个字形——转圈 = 工作中、琥珀 = 需要你（等待输入 / 审批）、绿 = 已完成（有成功回报且未运行）、红 = 失败、灰 = 空闲、虚线 = 未知；`groupGlyph()` 给工作树 / 项目取最紧急的一个。卡片徽标、项目树、工作树行、项目行、帮助页都用它。

@@ -2,7 +2,27 @@ import type { Session } from '../shared/types';
 
 /** A review note pinned to one line of a file's diff. `side` says which
  * numbering `line` uses: the old file (a removed line) or the new one. */
-export interface DiffNote { id: string; path: string; side: 'old' | 'new'; line: number; code: string; text: string; createdAt: string }
+export interface DiffNote { id: string; path: string; side: 'old' | 'new'; line: number; code: string; text: string; createdAt: string;
+  /** Set when the note went out in a review message; resolved notes stay, folded, until cleared. */
+  resolvedAt?: string }
+export const openNotes = (notes: DiffNote[]) => notes.filter(note => !note.resolvedAt);
+export const resolvedNotes = (notes: DiffNote[]) => notes.filter(note => !!note.resolvedAt);
+export const resolveNotes = (notes: DiffNote[], at = new Date().toISOString()) => notes.map(note => note.resolvedAt ? note : { ...note, resolvedAt: at });
+
+/** Notes follow their line: when the diff changed and the remembered line text
+ * no longer sits at `line`, the nearest line with the same text (within a
+ * window) becomes the new anchor. A note whose text is gone stays where it was,
+ * flagged `moved: null` so the UI can say so. */
+export function anchorNotes<T extends { side: 'old' | 'new'; line: number; code: string }>(notes: T[], lines: { side: 'old' | 'new'; line: number; code: string }[], window = 40): (T & { moved?: number | null })[] {
+  const byKey = new Map(lines.map(entry => [`${entry.side}:${entry.line}`, entry.code]));
+  const bySide = { old: lines.filter(entry => entry.side === 'old'), new: lines.filter(entry => entry.side === 'new') };
+  return notes.map(note => {
+    if (byKey.get(`${note.side}:${note.line}`) === note.code) return note;
+    if (!note.code.trim()) return { ...note, moved: null };
+    const candidates = bySide[note.side].filter(entry => entry.code === note.code && Math.abs(entry.line - note.line) <= window).sort((a, b) => Math.abs(a.line - note.line) - Math.abs(b.line - note.line));
+    return candidates.length ? { ...note, line: candidates[0].line, moved: candidates[0].line - note.line } : { ...note, moved: null };
+  });
+}
 
 const KEY = (scope: string) => `dili.diff-notes.${scope}`;
 const MAX_NOTES = 50, MAX_TEXT = 2000;

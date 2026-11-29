@@ -4,6 +4,7 @@ import { PaneToolOverflow, SessionToolbar, useSessionChrome } from './SessionToo
 import { t } from '../shared/i18n';
 import { foldSteps, readToolDisplay, TOOL_DISPLAY_KEY, type ToolDisplay } from './chat-fold';
 import { StepGroup, ToolDisplayButton } from './StepGroup';
+import ToolDiff, { toolDiffText } from './ToolDiff';
 import './chat-presentation.css';
 import { appUrl } from './urls';
 import { memo, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
@@ -63,10 +64,11 @@ function requestId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, '0')).join('');
 }
 
+const looksLikeDiffText = (text: string) => /^(diff --git |@@ -)/m.test(text);
 /** Tool, command and file-change items are steps; everything else stays in the flow. */
 const classifyItem = (item: AgentChatItem) => item.type === 'command' || item.type === 'fileChange' || item.type === 'tool' ? item.status === 'inProgress' ? 'step-running' as const : item.status === 'failed' ? 'step-failed' as const : 'step-done' as const : 'message' as const;
 
-const MessageItem = memo(function MessageItem({ item, highlighted = false, agentName = 'Codex' }: { item: AgentChatItem; highlighted?: boolean; agentName?: string }) {
+const MessageItem = memo(function MessageItem({ item, highlighted = false, agentName = 'Codex', sessionId }: { item: AgentChatItem; highlighted?: boolean; agentName?: string; sessionId: string }) {
   if (item.type === 'assistant' || item.type === 'user') return <article className={`chat-message chat-${item.type} codex-message codex-${item.type}${highlighted ? ' codex-message-highlighted' : ''}`} data-chat-item={item.id} tabIndex={item.type === 'user' ? -1 : undefined}>
     <div className="chat-message-heading codex-message-heading"><strong>{item.type === 'user' ? '你' : agentName}</strong>{item.status === 'inProgress' && <span><LoaderCircle size={11} className="spin" />正在回复</span>}{item.status === 'failed' && <span>未完成</span>}<MessageCopy text={item.text} /></div>
     <div className="chat-message-body codex-message-body">{item.type === 'assistant' ? <Markdown text={item.text || '…'} /> : <><p>{item.text}</p>{!!item.imageCount && <p className="codex-image-count">附带 {item.imageCount} 张图片</p>}</>}</div>
@@ -75,7 +77,7 @@ const MessageItem = memo(function MessageItem({ item, highlighted = false, agent
   if (item.type === 'plan') return <article className="codex-plan" data-chat-item={item.id}><strong>{item.title || '执行计划'}</strong><Markdown text={item.text} /></article>;
   return <details className={`codex-tool ${item.status === 'failed' ? 'failed' : ''}`} data-chat-item={item.id}>
     <summary><ChevronRight size={13} />{item.status === 'inProgress' ? <LoaderCircle size={13} className="spin" /> : item.status === 'failed' ? <CircleAlert size={13} /> : <Check size={13} />}<span>{item.title || (item.type === 'command' ? '运行命令' : item.type === 'fileChange' ? '修改文件' : '使用工具')}</span><small>{item.status === 'inProgress' ? '执行中' : item.status === 'failed' ? '失败' : '已完成'}</small></summary>
-    {item.text && <pre>{item.text}</pre>}{item.output && <pre className="codex-tool-output">{item.output}</pre>}
+    {(() => { const diff = toolDiffText(item.title ?? '', item.text, item.output); return diff ? <>{item.type === 'fileChange' && item.text && !looksLikeDiffText(item.text) && <pre>{item.text}</pre>}<ToolDiff sessionId={sessionId} diff={diff} /></> : <>{item.text && <pre>{item.text}</pre>}{item.output && <pre className="codex-tool-output">{item.output}</pre>}</>; })()}
   </details>;
 });
 
@@ -485,7 +487,7 @@ function ChatSession({ session, allowTerminal = true, onTerminal, onSelection }:
     }}>
       {!!olderCursor && <button type="button" className="codex-older" disabled={olderCurrent?.loading || olderCurrent?.limited} onClick={() => void loadOlder()}>{olderCurrent?.loading ? <LoaderCircle size={13} className="spin" /> : <ArrowDownToLine size={13} className="codex-older-arrow" />}{olderCurrent?.loading ? '正在读取旧消息…' : '加载更早消息'}</button>}
       {olderCurrent?.error && <p className="codex-chat-notice" role="alert">{olderCurrent.error}</p>}
-      {loading && !snapshot ? <div className="codex-chat-empty" role="status"><LoaderCircle className="spin" size={25} /><p>正在读取对话…</p></div> : !visibleItems.length ? <div className="codex-chat-empty"><MessageSquare size={30} /><h3>在这里继续你的工作</h3><p>发送消息后，{agentName} 会在当前工作目录中处理任务。操作审批和需要补充的问题会显示在对话里。</p></div> : <div className="chat-messages codex-chat-items">{foldSteps(visibleItems, classifyItem, toolDisplay).map(segment => segment.kind === 'item' ? <MessageItem agentName={agentName} key={segment.item.id} item={segment.item} highlighted={segment.item.id === highlightedInput} /> : <StepGroup key={segment.key} segment={segment} render={item => <MessageItem agentName={agentName} key={item.id} item={item} />} />)}</div>}
+      {loading && !snapshot ? <div className="codex-chat-empty" role="status"><LoaderCircle className="spin" size={25} /><p>正在读取对话…</p></div> : !visibleItems.length ? <div className="codex-chat-empty"><MessageSquare size={30} /><h3>在这里继续你的工作</h3><p>发送消息后，{agentName} 会在当前工作目录中处理任务。操作审批和需要补充的问题会显示在对话里。</p></div> : <div className="chat-messages codex-chat-items">{foldSteps(visibleItems, classifyItem, toolDisplay).map(segment => segment.kind === 'item' ? <MessageItem agentName={agentName} sessionId={session.id} key={segment.item.id} item={segment.item} highlighted={segment.item.id === highlightedInput} /> : <StepGroup key={segment.key} segment={segment} render={item => <MessageItem agentName={agentName} sessionId={session.id} key={item.id} item={item} />} />)}</div>}
       {!!snapshot?.requests.length && <div className="codex-chat-requests">{snapshot.requests.map(request => <div key={request.id} data-chat-request={request.id}><NativeRequest agentName={agentName} request={request} disabled={!transport || !snapshot.connected} onTerminal={onTerminal} answer={async (id, answer) => { await api(`/sessions/${session.id}/chat/requests/${encodeURIComponent(id)}`, answer); await readSnapshot.current(); }} /></div>)}</div>}
     </div>
     {!atBottom && <button type="button" className="codex-latest" onClick={() => { if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight; followsBottom.current = true; setAtBottom(true); }}><ArrowDownToLine size={13} />回到最新消息</button>}

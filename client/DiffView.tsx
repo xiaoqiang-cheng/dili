@@ -1,6 +1,6 @@
 import { Fragment, useMemo, useState, type ReactNode } from 'react';
 import { t } from '../shared/i18n';
-import type { DiffNote } from './diff-notes';
+import { anchorNotes, openNotes, resolvedNotes, type DiffNote } from './diff-notes';
 
 // A VS Code style renderer for one file of `git diff` unified output. The
 // server keeps the raw text bounded; this module only parses and lays it out.
@@ -125,10 +125,11 @@ export function DiffStats({ diff }: { diff: string }) {
 }
 
 export interface LineRef { side: DiffNote['side']; line: number; code: string }
-export interface DiffNoteProps { notes: DiffNote[]; save: (ref: LineRef, text: string, id?: string) => void; remove: (id: string) => void }
+export interface DiffNoteProps { notes: DiffNote[]; save: (ref: LineRef, text: string, id?: string) => void; remove: (id: string) => void; clearResolved?: () => void }
+type AnchoredNote = DiffNote & { moved?: number | null };
 
 /** The note under a line: the saved text with edit / delete, or the editor. */
-function NoteRow({ columns, note, lineRef, editing, edit, save, remove, cancel }: { columns: number; note?: DiffNote; lineRef: LineRef; editing: boolean; edit: () => void; save: (text: string) => void; remove?: () => void; cancel: () => void }) {
+function NoteRow({ columns, note, lineRef, editing, edit, save, remove, cancel }: { columns: number; note?: AnchoredNote; lineRef: LineRef; editing: boolean; edit: () => void; save: (text: string) => void; remove?: () => void; cancel: () => void }) {
   const [text, setText] = useState(note?.text ?? '');
   const submit = () => { if (text.trim()) save(text); else if (note && remove) remove(); else cancel(); };
   return <tr className="diff-note-row"><td colSpan={columns}><div className="diff-note">
@@ -137,7 +138,7 @@ function NoteRow({ columns, note, lineRef, editing, edit, save, remove, cancel }
       <div className="diff-note-actions"><button className="text-button" onClick={submit}>{t('review.save')}</button><button className="text-button" onClick={cancel}>{t('review.cancel')}</button><small className="diff-note-ref">{lineRef.side === 'old' ? '−' : '+'}{lineRef.line}</small></div>
     </> : <>
       <p>{note!.text}</p>
-      <div className="diff-note-actions"><button className="text-button" onClick={edit}>{t('review.edit')}</button><button className="text-button" onClick={remove}>{t('review.delete')}</button></div>
+      <div className="diff-note-actions">{note!.resolvedAt ? <small className="diff-note-ref">{t('review.resolved')}</small> : <button className="text-button" onClick={edit}>{t('review.edit')}</button>}<button className="text-button" onClick={remove}>{t('review.delete')}</button>{note!.moved ? <small className="diff-note-ref">{t('review.moved', { lines: note!.moved > 0 ? `+${note!.moved}` : String(note!.moved) })}</small> : note!.moved === null ? <small className="diff-note-ref diff-note-lost">{t('review.lost')}</small> : null}</div>
     </>}
   </div></td></tr>;
 }
@@ -145,7 +146,16 @@ function NoteRow({ columns, note, lineRef, editing, edit, save, remove, cancel }
 export default function DiffView({ diff, mode, annotate }: { diff: string; mode: DiffMode; annotate?: DiffNoteProps }) {
   const parsed = useMemo(() => parseUnifiedDiff(diff), [diff]);
   const [editing, setEditing] = useState<{ side: DiffNote['side']; line: number; id?: string } | null>(null);
-  const notesAt = (side: DiffNote['side'], no: number | undefined) => no === undefined || !annotate ? [] : annotate.notes.filter(note => note.side === side && note.line === no);
+  const [showResolved, setShowResolved] = useState(false);
+  // Notes follow their line text when the diff moved underneath them.
+  const anchored = useMemo<AnchoredNote[]>(() => {
+    if (!annotate) return [];
+    const lines = parsed.hunks.flatMap(hunk => hunk.lines.flatMap(line => [...(line.oldNo !== undefined ? [{ side: 'old' as const, line: line.oldNo, code: line.text }] : []), ...(line.newNo !== undefined ? [{ side: 'new' as const, line: line.newNo, code: line.text }] : [])]));
+    const visible = showResolved ? annotate.notes : openNotes(annotate.notes);
+    return anchorNotes(visible, lines);
+  }, [annotate, parsed, showResolved]);
+  const resolvedCount = annotate ? resolvedNotes(annotate.notes).length : 0;
+  const notesAt = (side: DiffNote['side'], no: number | undefined) => no === undefined || !annotate ? [] : anchored.filter(note => note.side === side && note.line === no);
   const isEditing = (side: DiffNote['side'], no: number | undefined, id?: string) => !!editing && editing.side === side && editing.line === no && editing.id === id;
   /** Rows under a line: every saved note (one may be in edit) plus a fresh editor. */
   const noteRows = (refs: LineRef[], columns: number) => !annotate ? null : refs.flatMap(ref => [
@@ -158,6 +168,7 @@ export default function DiffView({ diff, mode, annotate }: { diff: string; mode:
   if (parsed.binary) return <p className="workspace-note">二进制文件已更改，不显示文本差异。</p>;
   if (!parsed.hunks.length) return <p className="workspace-note">{parsed.meta.length ? parsed.meta.join('\n') : '此文件没有可显示的文本差异。'}</p>;
   return <div className={`diff-view diff-${mode}`}>
+    {resolvedCount > 0 && <div className="diff-resolved-bar"><button type="button" className="text-button" aria-expanded={showResolved} onClick={() => setShowResolved(value => !value)}>{t(showResolved ? 'review.hideResolved' : 'review.showResolved', { count: resolvedCount })}</button>{annotate?.clearResolved && <button type="button" className="text-button" onClick={annotate.clearResolved}>{t('review.clearResolved')}</button>}</div>}
     <table aria-label={mode === 'split' ? '并排差异' : '内联差异'}>
       {mode === 'split' ? <colgroup><col className="diff-col-no" /><col /><col className="diff-col-no" /><col /></colgroup> : <colgroup><col className="diff-col-no" /><col className="diff-col-no" /><col className="diff-col-sign" /><col /></colgroup>}
       <tbody>

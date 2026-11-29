@@ -65,7 +65,7 @@ import { WeixinChannel, type WeixinAccount } from './im/weixin.ts';
 import type { ImChannelState, ImStatus } from '../shared/im.ts';
 import { forkTitle } from '../shared/topic-names.ts';
 import { GroupReplies } from './group-replies.ts';
-import { createWorktree, localBranches, mergeWorktree, removeWorktree, repositoryOf, worktreeStatus } from './worktrees.ts';
+import { createWorktree, git, localBranches, mergeWorktree, removeWorktree, repositoryOf, worktreeStatus } from './worktrees.ts';
 import { sameDirectory } from './paths.ts';
 import { DeliveryNotAcceptedError, sendDelivery } from './delivery.ts';
 import { StatePublisher } from './state.ts';
@@ -1164,7 +1164,7 @@ function claudeSettingsInput(value: unknown): NativeSettings | undefined {
 }
 /** Where a new or forked group member works: the group workspace, a directory
  * the user picked (or the fork source's), or an isolated worktree of the group repository. */
-async function memberPlacement(targetGroup: string | null, value: unknown, member: string, chosen?: string, worktreeName?: unknown): Promise<{ cwd: string; worktree?: MemberWorktree }> {
+async function memberPlacement(targetGroup: string | null, value: unknown, member: string, chosen?: string, worktreeName?: unknown, worktreeFrom?: unknown): Promise<{ cwd: string; worktree?: MemberWorktree }> {
   const placement = value ?? (targetGroup && !chosen ? 'group' : 'directory');
   if (!['group', 'directory', 'worktree'].includes(String(placement))) fail('成员工作位置无效');
   const group = targetGroup ? store.group(targetGroup) : undefined;
@@ -1186,7 +1186,8 @@ async function memberPlacement(targetGroup: string | null, value: unknown, membe
   const id = randomUUID();
   const repo = await repositoryOf(workspace);
   const taken = repo ? await localBranches(repo.root) : [];
-  return createWorktree({ dataDir, workspace, group: group!.title, member, id, branch: worktreeBranch(group!.title, typeof worktreeName === 'string' ? worktreeName : undefined, member, id, taken) });
+  if (worktreeFrom !== undefined && worktreeFrom !== null && (typeof worktreeFrom !== 'string' || worktreeFrom.length > 200)) fail('起点引用无效');
+  return createWorktree({ dataDir, workspace, group: group!.title, member, id, branch: worktreeBranch(group!.title, typeof worktreeName === 'string' ? worktreeName : undefined, member, id, taken), ...(typeof worktreeFrom === 'string' && worktreeFrom.trim() ? { from: worktreeFrom } : {}) });
 }
 app.post('/api/sessions', async (req, res) => { res.status(201).json(await createContact(req.body)); });
 /** Creates a contact (optionally a group or topic member) from a request body. */
@@ -1196,7 +1197,7 @@ async function createContact(body: Record<string, unknown>): Promise<Session> {
   const nativeSettings = id === 'claude' ? claudeSettingsInput(req.body.nativeSettings) : undefined;
   const targetGroup = groupId(req.body.groupId);
   const title = text(req.body.title, '名称');
-  const placed = await memberPlacement(targetGroup, req.body.placement, title, req.body.cwd ? directory(req.body.cwd) : undefined, req.body.worktreeName);
+  const placed = await memberPlacement(targetGroup, req.body.placement, title, req.body.cwd ? directory(req.body.cwd) : undefined, req.body.worktreeName, req.body.worktreeFrom);
   const wantedMode = executionMode(req.body.executionMode);
   if (id === 'dsh' && wantedMode === 'auto') fail('DeepSeek Harness 没有原生 Auto 权限预设，请使用原生默认权限');
   const item = store.addSession({ backend: id, title, cwd: placed.cwd, ...(placed.worktree ? { worktree: placed.worktree } : {}), groupId: targetGroup, executionMode: wantedMode, ...(nativeSettings ? { nativeSettings } : {}) });
@@ -1749,6 +1750,14 @@ app.post('/api/groups/:id/read', (req, res) => {
   const members = snapshot.sessions.filter(item => item.groupId === group.id)
     .map(({ id, unread, updatedAt }) => ({ id, unread, updatedAt }));
   res.json({ ...group, members, instanceId, revision: snapshot.revision });
+});
+/** Branches a new worktree can start from, with the current HEAD; empty outside git. */
+app.get('/api/groups/:id/branches', async (req, res) => {
+  const group = store.group(String(req.params.id)) ?? fail('项目不存在', 404);
+  const repo = group!.workspace && !demo ? await repositoryOf(group!.workspace) : null;
+  if (!repo) { res.json({ git: false, head: '', current: '', branches: [] }); return; }
+  const current = await git(repo.root, ['rev-parse', '--abbrev-ref', 'HEAD']).catch(() => '');
+  res.json({ git: true, head: repo.head, current: current === 'HEAD' ? '' : current, branches: await localBranches(repo.root) });
 });
 app.get('/api/groups/:id', async (req, res) => {
   if (req.query.since !== undefined && typeof req.query.since !== 'string') fail('历史版本无效');
