@@ -32,7 +32,9 @@ test('projects form a tree with their sessions, loose sessions can be assigned, 
   const channel = page.locator('.topic-channel', { hasText: topic.title });
   await expect(channel).toBeVisible();
   // The project row shows its directory and lists its sessions beneath.
-  await expect(channel.locator('.topic-project-root')).toHaveAttribute('title', topic.workspace!);
+  // The path is not printed in the row; it is in the tooltip.
+  await expect(channel.locator('.topic-project-root')).toHaveCount(0);
+  expect(await channel.locator('.topic-channel-main').getAttribute('title')).toContain(topic.workspace!);
   await expect(channel.locator('.topic-session-row', { hasText: member.title })).toBeVisible();
   // A loose session sits under 未归项目 until it is assigned to a project.
   const headers = await mutationHeaders(request);
@@ -94,4 +96,31 @@ test('IM settings show both channels; Feishu credentials are validated locally',
   await card.getByRole('button', { name: '保存并连接' }).click();
   await expect(card.getByRole('alert')).toContainText(/演示模式不连接 IM|App ID 应以 cli_ 开头/);
   await page.screenshot({ path: 'artifacts/im-settings.png', fullPage: true });
+});
+
+test('tree rows carry the session actions: move out, rename, fork, trash; the project row adds a session in its directory', async ({ page, request }) => {
+  const { topic, member } = await seedTopic(request, `树操作-${Date.now()}`);
+  await page.goto('/#/topics');
+  const channel = page.locator('.topic-channel', { hasText: topic.title });
+  const row = channel.locator('.topic-session-row', { hasText: member.title });
+  await row.hover();
+  await row.getByRole('button', { name: `${member.title} 的更多操作` }).click();
+  const menu = page.getByRole('menu');
+  await expect(menu.getByRole('menuitem', { name: '改名' })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Fork' })).toBeEnabled();
+  await expect(menu.getByRole('menuitem', { name: '移入垃圾桶' })).toBeVisible();
+  await menu.getByRole('menuitem', { name: '移出项目' }).click();
+  const loose = page.locator('.topic-scratch .topic-session-row', { hasText: member.title });
+  await expect(loose).toBeVisible();
+  await expect(channel.locator('.topic-session-row', { hasText: member.title })).toHaveCount(0);
+  // Loose rows have the menu too, without 移出项目.
+  await loose.hover();
+  await loose.getByRole('button', { name: `${member.title} 的更多操作` }).click();
+  await expect(page.getByRole('menu').getByRole('menuitem', { name: '移出项目' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  // New session from the project: the dialog starts in the project's directory.
+  await channel.getByRole('button', { name: '新建会话', exact: true }).last().click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('textbox', { name: '工作目录' })).toHaveValue(topic.workspace!);
 });

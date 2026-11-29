@@ -1,5 +1,5 @@
-import { useMemo, useState, type FormEvent } from 'react';
-import { Archive, ArchiveRestore, ChevronDown, ChevronRight, FolderGit2, FolderKanban, GitFork, LoaderCircle, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Ellipsis, FolderGit2, FolderKanban, FolderMinus, GitFork, LoaderCircle, Pencil, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react';
 import type { AppState, Backend, CoordinatorInfo, CoordinatorSource, Group, GroupMessage, Session } from '../shared/types';
 import { projectCoordinator } from '../shared/coordinator-model';
 import CoordinatorAvatar from './CoordinatorAvatar';
@@ -27,9 +27,32 @@ function sessionState(session: Session): 'running' | 'waiting' | 'error' | 'done
 /** The project board's sidebar: a tree of project → worktree → session, with
  * loose sessions at the bottom waiting to be assigned. Every row that is a
  * session opens that session; the project row opens the project's timeline. */
-export function TopicList({ topics, sessions, coordinator, activeId, query, open, openSession, publish, pin, archive, assign }: {
+export interface SessionActions {
+  createSession: (topic: Group) => void; renameSession: (session: Session) => void; forkSession: (session: Session) => void; canFork: (session: Session) => boolean;
+  unassign: (session: Session) => void; archiveSession: (session: Session) => void;
+}
+
+/** A row's "…" menu: the same actions as the session card, in the tree. */
+function RowMenu({ label, items }: { label: string; items: { label: string; icon: ReactNode; onSelect: () => void; disabled?: boolean; title?: string }[] }) {
+  const [open, setOpen] = useState(false);
+  const anchor = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (event: PointerEvent) => { if (!anchor.current?.contains(event.target as Node)) setOpen(false); };
+    const key = (event: KeyboardEvent) => { if (event.key === 'Escape') { setOpen(false); anchor.current?.querySelector('button')?.focus(); } };
+    document.addEventListener('pointerdown', away); document.addEventListener('keydown', key);
+    return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', key); };
+  }, [open]);
+  return <span className={`topic-row-menu${open ? ' open' : ''}`} ref={anchor}>
+    <button className="icon-button" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(value => !value)}><Ellipsis size={14} /></button>
+    {open && <div className="dropdown-menu" role="menu">{items.map(item => <button key={item.label} role="menuitem" disabled={item.disabled} title={item.title} onClick={() => { setOpen(false); item.onSelect(); }}>{item.icon}{item.label}</button>)}</div>}
+  </span>;
+}
+
+export function TopicList({ topics, sessions, coordinator, activeId, query, open, openSession, publish, pin, archive, assign, actions }: {
   topics: Group[]; sessions: Session[]; coordinator?: CoordinatorInfo | null; activeId: string | null; query: string;
   open: (id: string) => void; openSession: (session: Session) => void; publish: () => void; pin: (topic: Group) => void; archive: (topic: Group) => void; assign: (session: Session, topicId: string) => void;
+  actions: SessionActions;
 }) {
   const [folded, setFolded] = useState(readFolded);
   // Only the row being assigned renders its project menu: a long loose list stays light.
@@ -48,10 +71,16 @@ export function TopicList({ topics, sessions, coordinator, activeId, query, open
   const scratch = useMemo(() => sessions.filter(session => !session.groupId && !session.archived && matches(`${session.title} ${session.cwd}`)).sort((a, b) => b.lastActivity.localeCompare(a.lastActivity)), [sessions, needle]);
   const projects = useMemo(() => topics.filter(topic => !topic.archived && topic.workspace), [topics]);
 
+  const rowMenu = (session: Session, inProject: boolean) => <RowMenu label={t('topic.rowMenu', { name: session.title })} items={[
+    { label: t('topic.rename'), icon: <Pencil size={14} />, onSelect: () => actions.renameSession(session) },
+    { label: t('topic.fork'), icon: <GitFork size={14} />, onSelect: () => actions.forkSession(session), disabled: !actions.canFork(session), title: actions.canFork(session) ? undefined : t('topic.forkUnavailable') },
+    ...(inProject ? [{ label: t('topic.unassign'), icon: <FolderMinus size={14} />, onSelect: () => actions.unassign(session) }] : []),
+    { label: t('topic.trash'), icon: <Trash2 size={14} />, onSelect: () => actions.archiveSession(session) },
+  ]} />;
   const sessionRow = (session: Session) => {
     const state = sessionState(session);
     return <li key={session.id} className="topic-session-row">
-      <button onClick={() => openSession(session)} title={session.report ? `${t(session.report.outcome === 'succeeded' ? 'topic.reportDone' : 'topic.reportFailed')}：${session.report.summary.slice(0, 120)}` : t('topic.openSession', { name: session.title })}><BackendAvatar backend={session.backend} small /><span className="topic-channel-member-name">{session.title}</span>{state !== 'idle' && <i className={`topic-session-state ${state}`} aria-label={state === 'running' ? t('topic.working') : undefined} />}{!!session.unread && state === 'waiting' && <b className="topic-channel-unread">{session.unread > 99 ? '99+' : session.unread}</b>}</button>
+      <button onClick={() => openSession(session)} title={session.report ? `${t(session.report.outcome === 'succeeded' ? 'topic.reportDone' : 'topic.reportFailed')}：${session.report.summary.slice(0, 120)}` : t('topic.openSession', { name: session.title })}><BackendAvatar backend={session.backend} small /><span className="topic-channel-member-name">{session.title}</span>{state !== 'idle' && <i className={`topic-session-state ${state}`} aria-label={state === 'running' ? t('topic.working') : undefined} />}{!!session.unread && state === 'waiting' && <b className="topic-channel-unread">{session.unread > 99 ? '99+' : session.unread}</b>}</button>{rowMenu(session, true)}
     </li>;
   };
 
@@ -71,17 +100,18 @@ export function TopicList({ topics, sessions, coordinator, activeId, query, open
         const waiting = members.some(member => sessionState(member) === 'waiting' || sessionState(member) === 'error');
         const trees = sessionsByWorktree(members);
         return <section key={topic.id} className={`topic-channel topic-project${active ? ' active' : ''}${topic.unread ? ' unread' : ''}${topic.workspace ? '' : ' no-root'}`}>
-          <button className="topic-channel-main" aria-current={active ? 'true' : undefined} title={`${topicPreview(topic)}\n${bot ? `${t('coordinator.name')} · ${bot.model}` : t('coordinator.notReady')}`} onClick={() => open(topic.id)}>
+          <button className="topic-channel-main" aria-current={active ? 'true' : undefined} title={`${topic.workspace ?? t('topic.noRoot')}\n${topicPreview(topic)}\n${bot ? `${t('coordinator.name')} · ${bot.model}` : t('coordinator.notReady')}`} onClick={() => open(topic.id)}>
             <span role="button" tabIndex={-1} className="topic-fold" aria-label={t(closed ? 'topic.expand' : 'topic.collapse', { name: topic.title })} onClick={event => { event.stopPropagation(); toggle(topic.id); }}>{closed ? <ChevronRight size={12} /> : <ChevronDown size={12} />}</span>
             <CoordinatorAvatar coordinator={bot} small />
             <span className="topic-channel-name">{topic.title}</span>
+            {!topic.workspace && <small className="topic-row-note">{t('topic.noRoot')}</small>}
             {topic.pinned && <Pin size={11} className="topic-channel-pin" aria-label={t('topic.unpin')} />}
             {working && <i className="topic-channel-working" title={t('topic.working')} aria-label={t('topic.working')} />}
             {waiting && <i className="topic-channel-waiting" aria-hidden="true" />}
             {!!topic.unread && <b className="topic-channel-unread" aria-label={t('topic.newReplies', { count: topic.unread })}>{topic.unread > 99 ? '99+' : topic.unread}</b>}
           </button>
-          <small className="topic-project-root" title={topic.workspace || undefined}>{topic.workspace ? directoryLabel(topic.workspace) : t('topic.noRoot')} · {t('topic.sessions', { count: members.length })}</small>
           <span className="topic-channel-actions">
+            <button className="icon-button" aria-label={t('topic.newSession')} title={t('topic.newSession')} onClick={() => actions.createSession(topic)}><Plus size={13} /></button>
             <button className="icon-button" aria-label={t(topic.pinned ? 'topic.unpin' : 'topic.pin')} title={t(topic.pinned ? 'topic.unpin' : 'topic.pin')} onClick={() => pin(topic)}>{topic.pinned ? <PinOff size={12} /> : <Pin size={12} />}</button>
             <button className="icon-button" aria-label={t(topic.archived ? 'topic.restore' : 'topic.archive')} title={t(topic.archived ? 'topic.restore' : 'topic.archive')} onClick={() => archive(topic)}>{topic.archived ? <ArchiveRestore size={12} /> : <Archive size={12} />}</button>
           </span>
@@ -89,6 +119,7 @@ export function TopicList({ topics, sessions, coordinator, activeId, query, open
             {trees.length > 1 && <div className="topic-worktree-head" title={tree.branch ?? topic.workspace}><FolderGit2 size={11} />{tree.label}</div>}
             <ul className="topic-channel-members" aria-label={t('topic.members', { count: tree.sessions.length })}>{tree.sessions.map(sessionRow)}</ul>
           </div>)}
+          {!closed && <ul className="topic-channel-members topic-new-session"><li className="topic-session-row"><button onClick={() => actions.createSession(topic)}><Plus size={13} /><span className="topic-channel-member-name">{t('topic.newSession')}</span></button></li></ul>}
         </section>;
       })}
       {scratch.length > 0 && <section className="topic-scratch" aria-label={t('topic.scratch')}>
@@ -98,6 +129,7 @@ export function TopicList({ topics, sessions, coordinator, activeId, query, open
           {projects.length > 0 && (assigning === session.id
             ? <select autoFocus aria-label={t('topic.assign')} value="" onBlur={() => setAssigning(null)} onChange={event => { if (event.target.value) assign(session, event.target.value); setAssigning(null); }}><option value="">{t('topic.assign')}</option>{projects.map(project => <option key={project.id} value={project.id}>{project.title}</option>)}</select>
             : <button className="icon-button topic-assign" aria-label={t('topic.assign')} title={t('topic.assign')} onClick={() => setAssigning(session.id)}><FolderKanban size={13} /></button>)}
+          {rowMenu(session, false)}
         </li>)}</ul></>}
       </section>}
     </nav> : <div className="topic-empty">{needle ? <><Search size={24} /><p>{t('topic.noMatch')}</p></> : <><FolderKanban size={28} /><h3>{t('topic.firstTitle')}</h3><p>{t('topic.firstNote')}</p><button className="button primary small-button" onClick={publish}><Plus size={14} />{t('topic.publish')}</button></>}</div>}

@@ -29,7 +29,7 @@
 .topic-channel:hover > .topic-channel-actions, .topic-channel:focus-within > .topic-channel-actions { display: flex; }
 .topic-channel-actions .icon-button { width: 24px; height: 24px; }
 @media (pointer: coarse) { .topic-channel-actions { display: none !important; } .topic-channel-main { height: 40px; } }
-.topic-channel-members { margin: 0 0 2px 20px !important; }
+.topic-channel-members { margin: 0 0 2px 20px !important; padding: 0; list-style: none; }
 .topic-channel-members button { display: flex; align-items: center; gap: 7px; width: 100%; height: 26px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 12.5px; text-align: left; cursor: pointer; }
 .topic-channel-members button:hover { background: var(--hover); color: var(--text); }
 .topic-channel-members .topic-channel-member-name { overflow: hidden; flex: 1; text-overflow: ellipsis; white-space: nowrap; }
@@ -134,12 +134,12 @@
 .topic-proposal.failed .topic-proposal-state { color: var(--red); }
 
 /* Project header and member column. */
-.topic-root { display: inline-flex; align-items: center; gap: 4px; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.topic-root { display: inline-flex; align-items: center; gap: 4px; max-width: 46%; padding: 0; border: 0; background: none; color: inherit; font: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; cursor: copy; }
+.topic-root:hover { color: var(--text); }
 .topic-member-report { display: block; overflow: hidden; font-size: 11px; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; }
 .topic-member-report.succeeded { color: var(--success-text, #2f9e5b); }
 .topic-member-report.failed { color: var(--danger, #d64545); }
 /* Project tree rows. */
-.topic-project-root { display: block; margin: -2px 0 0 26px; overflow: hidden; font-size: 11px; color: var(--faint); text-overflow: ellipsis; white-space: nowrap; }
 .topic-worktree-head { display: flex; align-items: center; gap: 4px; margin: 4px 0 0 18px; color: var(--faint); font-size: 11px; }
 .topic-session-row { display: flex; align-items: center; }
 .topic-session-row > button:first-child { flex: 1; }
@@ -156,7 +156,7 @@
 .topic-fold { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-left: -4px; border-radius: 4px; color: var(--faint); }
 .topic-fold:hover { background: var(--hover); color: var(--text); }
 .topic-project > .topic-channel-main { height: 30px; padding-bottom: 0; }
-.topic-project .topic-channel-members { margin: 2px 0 6px 10px !important; }
+.topic-project .topic-channel-members { margin: 1px 0 2px 24px !important; }
 .topic-scratch .topic-assign { width: 24px; height: 24px; opacity: 0; }
 .topic-session-row:hover .topic-assign, .topic-session-row:focus-within .topic-assign { opacity: 1; }
 @media (pointer: coarse) { .topic-scratch .topic-assign { opacity: 1; } }
@@ -164,9 +164,7 @@
 /* Project tree: a quieter, tighter layout. */
 .topic-project { padding-bottom: 6px; }
 .topic-project + .topic-project { margin-top: 4px; border-top: 1px solid color-mix(in srgb, var(--line) 55%, transparent); padding-top: 6px; }
-.topic-project-root { display: block; margin: -3px 0 2px 50px; overflow: hidden; font-size: 11px; color: var(--faint); text-overflow: ellipsis; white-space: nowrap; }
-.topic-project.no-root .topic-project-root { color: var(--warning-text, #c77700); }
-.topic-worktree-head { display: flex; align-items: center; gap: 4px; margin: 3px 0 0 14px; color: var(--faint); font-size: 11px; }
+.topic-project.no-root .topic-worktree-head { display: flex; align-items: center; gap: 4px; margin: 3px 0 0 32px; color: var(--faint); font-size: 11px; }
 /* The project row is the contact: it wears its 嘀哩's avatar. */
 .topic-project > .topic-channel-main .coordinator-avatar.small { width: 20px; height: 20px; border-radius: 6px; font-size: 11px; }
 .topic-row-note { margin-left: auto; max-width: 42%; overflow: hidden; color: var(--faint); font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; }
@@ -174,7 +172,7 @@
 .topic-scratch { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
 .topic-scratch .topic-category-head { padding: 4px 6px; }
 .topic-scratch p { margin: 0 8px 4px 24px; font-size: 11px; color: var(--faint); }
-.topic-scratch .topic-channel-members { margin-left: 10px !important; }
+.topic-scratch .topic-channel-members { margin-left: 24px !important; }
 /* 嘀哩 on the backend it borrows. */
 .coordinator-avatar.as-backend { position: relative; display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: none; }
 .coordinator-avatar.as-backend .backend-avatar { width: 100%; height: 100%; }
@@ -203,3 +201,14 @@
 .topic-archived-project strong { overflow: hidden; font-size: 13px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .topic-archived-project small { overflow: hidden; font-size: 11px; color: var(--faint); text-overflow: ellipsis; white-space: nowrap; }
 .topic-archived-project > .icon-button { width: 28px; height: 28px; margin-right: 4px; }
+
+/* Row actions in the tree: a "…" menu per session, a faint new-session row per project. */
+.topic-row-menu { position: relative; flex-shrink: 0; }
+.topic-row-menu > .icon-button { width: 24px; height: 24px; opacity: 0; }
+.topic-session-row:hover .topic-row-menu > .icon-button, .topic-session-row:focus-within .topic-row-menu > .icon-button, .topic-row-menu.open > .icon-button { opacity: 1; }
+.topic-row-menu .dropdown-menu { top: 26px; right: 0; width: 160px; }
+.topic-row-menu .dropdown-menu button { height: 32px; font-size: 13px; }
+@media (pointer: coarse) { .topic-row-menu > .icon-button { opacity: .7; } }
+.topic-new-session button { color: var(--faint); font-size: 12px; }
+.topic-new-session button:hover { color: var(--text); }
+.topic-project > .topic-channel-main .topic-row-note { max-width: 30%; }
