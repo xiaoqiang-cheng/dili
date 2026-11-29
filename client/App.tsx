@@ -34,6 +34,7 @@ import { useWorkspaceRoute, workspaceHash, type View } from './navigation';
 import ActivityView from './ActivityView';
 import { Splitter } from './WorkspaceExplorer';
 import PreviewWorkspace from './PreviewWorkspace';
+import { ReviewContext, type ReviewHost } from './ReviewContext';
 import { usePreviewWorkspace } from './usePreviewWorkspace';
 import ShellTerminalDock from './ShellTerminalDock';
 import VoiceSettings from './VoiceSettings';
@@ -530,6 +531,7 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
   };
 
   const sessions = state?.sessions ?? [];
+  const reviewHost: ReviewHost = { sessions, openSession: openSessionForInput, notify };
   const topics = state?.groups ?? [];
   const topicIds = useMemo(() => new Set(topics.map(topic => topic.id)), [topics]);
   const topicUnread = topics.reduce((count, topic) => count + (topic.archived ? 0 : topic.unread ?? 0), 0);
@@ -785,8 +787,8 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
     </section></SessionChrome>}
     </div>
     </div>
-    <PreviewWorkspace controller={preview} sessions={sessions} currentSession={explorerSession} inert={!!modal} remote={auth.remote} openTerminal={() => openTerminalPanel(selected?.id)}
-      terminal={state && <ShellTerminalDock embedded open={terminalPanelOpen} sessionId={terminalSessionId} requestedShellId={setupShellId} onClose={() => preview.close('terminal')} inert={!!modal} />} />
+    <ReviewContext.Provider value={reviewHost}><PreviewWorkspace controller={preview} sessions={sessions} currentSession={explorerSession} inert={!!modal} remote={auth.remote} openTerminal={() => openTerminalPanel(selected?.id)}
+      terminal={state && <ShellTerminalDock embedded open={terminalPanelOpen} sessionId={terminalSessionId} requestedShellId={setupShellId} onClose={() => preview.close('terminal')} inert={!!modal} />} /></ReviewContext.Provider>
     </div>
 
     </div>

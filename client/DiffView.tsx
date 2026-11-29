@@ -1,4 +1,6 @@
-import { Fragment, useMemo, type ReactNode } from 'react';
+import { Fragment, useMemo, useState, type ReactNode } from 'react';
+import { t } from '../shared/i18n';
+import type { DiffNote } from './diff-notes';
 
 // A VS Code style renderer for one file of `git diff` unified output. The
 // server keeps the raw text bounded; this module only parses and lays it out.
@@ -122,8 +124,35 @@ export function DiffStats({ diff }: { diff: string }) {
   return <span className="diff-stats"><b className="diff-stat-added">+{parsed.added}</b><b className="diff-stat-removed">−{parsed.removed}</b></span>;
 }
 
-export default function DiffView({ diff, mode }: { diff: string; mode: DiffMode }) {
+export interface LineRef { side: DiffNote['side']; line: number; code: string }
+export interface DiffNoteProps { notes: DiffNote[]; save: (ref: LineRef, text: string, id?: string) => void; remove: (id: string) => void }
+
+/** The note under a line: the saved text with edit / delete, or the editor. */
+function NoteRow({ columns, note, lineRef, editing, edit, save, remove, cancel }: { columns: number; note?: DiffNote; lineRef: LineRef; editing: boolean; edit: () => void; save: (text: string) => void; remove?: () => void; cancel: () => void }) {
+  const [text, setText] = useState(note?.text ?? '');
+  const submit = () => { if (text.trim()) save(text); else if (note && remove) remove(); else cancel(); };
+  return <tr className="diff-note-row"><td colSpan={columns}><div className="diff-note">
+    {editing ? <>
+      <textarea autoFocus aria-label={t('review.add')} placeholder={t('review.placeholder')} value={text} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') cancel(); else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) submit(); }} />
+      <div className="diff-note-actions"><button className="text-button" onClick={submit}>{t('review.save')}</button><button className="text-button" onClick={cancel}>{t('review.cancel')}</button><small className="diff-note-ref">{lineRef.side === 'old' ? '−' : '+'}{lineRef.line}</small></div>
+    </> : <>
+      <p>{note!.text}</p>
+      <div className="diff-note-actions"><button className="text-button" onClick={edit}>{t('review.edit')}</button><button className="text-button" onClick={remove}>{t('review.delete')}</button></div>
+    </>}
+  </div></td></tr>;
+}
+
+export default function DiffView({ diff, mode, annotate }: { diff: string; mode: DiffMode; annotate?: DiffNoteProps }) {
   const parsed = useMemo(() => parseUnifiedDiff(diff), [diff]);
+  const [editing, setEditing] = useState<{ side: DiffNote['side']; line: number; id?: string } | null>(null);
+  const notesAt = (side: DiffNote['side'], no: number | undefined) => no === undefined || !annotate ? [] : annotate.notes.filter(note => note.side === side && note.line === no);
+  const isEditing = (side: DiffNote['side'], no: number | undefined, id?: string) => !!editing && editing.side === side && editing.line === no && editing.id === id;
+  /** Rows under a line: every saved note (one may be in edit) plus a fresh editor. */
+  const noteRows = (refs: LineRef[], columns: number) => !annotate ? null : refs.flatMap(ref => [
+    ...notesAt(ref.side, ref.line).map(note => <NoteRow key={note.id + (isEditing(ref.side, ref.line, note.id) ? ':edit' : '')} columns={columns} note={note} lineRef={ref} editing={isEditing(ref.side, ref.line, note.id)} edit={() => setEditing({ side: ref.side, line: ref.line, id: note.id })} save={text => { annotate.save(ref, text, note.id); setEditing(null); }} remove={() => { annotate.remove(note.id); setEditing(null); }} cancel={() => setEditing(null)} />),
+    ...(isEditing(ref.side, ref.line) ? [<NoteRow key="new" columns={columns} lineRef={ref} editing edit={() => {}} save={text => { annotate.save(ref, text); setEditing(null); }} cancel={() => setEditing(null)} />] : []),
+  ]);
+  const addButton = (ref: LineRef | null) => annotate && ref ? <button type="button" className="diff-note-add" aria-label={`${t('review.add')} ${ref.side === 'old' ? '−' : '+'}${ref.line}`} title={t('review.add')} onClick={() => setEditing({ side: ref.side, line: ref.line })}>+</button> : null;
   const split = useMemo(() => mode === 'split' ? parsed.hunks.map(splitRows) : null, [parsed, mode]);
   const inline = useMemo(() => mode === 'inline' ? parsed.hunks.map(inlineWords) : null, [parsed, mode]);
   if (parsed.binary) return <p className="workspace-note">二进制文件已更改，不显示文本差异。</p>;
@@ -134,17 +163,17 @@ export default function DiffView({ diff, mode }: { diff: string; mode: DiffMode 
       <tbody>
         {parsed.hunks.map((hunk, hunkIndex) => <Fragment key={hunkIndex}>
           <HunkHeader hunk={hunk} columns={4} />
-          {split ? split[hunkIndex].map((row, index) => <tr key={index} className="diff-row">
-            <td className={`diff-no diff-${row.left.kind}`}>{row.left.no}</td>
+          {split ? split[hunkIndex].map((row, index) => { const refs: LineRef[] = [...(row.left.no !== undefined && row.left.kind !== 'context' ? [{ side: 'old' as const, line: row.left.no, code: row.left.text }] : []), ...(row.right.no !== undefined ? [{ side: 'new' as const, line: row.right.no, code: row.right.text }] : [])]; return <Fragment key={index}><tr className="diff-row">
+            <td className={`diff-no diff-${row.left.kind}`}>{addButton(refs.find(ref => ref.side === 'new') ?? refs[0] ?? null)}{row.left.no}</td>
             <td className={`diff-code diff-${row.left.kind}`}>{row.left.words ?? row.left.text}</td>
             <td className={`diff-no diff-split-right diff-${row.right.kind}`}>{row.right.no}</td>
             <td className={`diff-code diff-${row.right.kind}`}>{row.right.words ?? row.right.text}</td>
-          </tr>) : hunk.lines.map((line, index) => <tr key={index} className={`diff-row diff-${line.kind}`}>
-            <td className="diff-no">{line.oldNo}</td>
+          </tr>{noteRows(refs, 4)}</Fragment>; }) : hunk.lines.map((line, index) => { const ref: LineRef = line.kind === 'removed' ? { side: 'old', line: line.oldNo!, code: line.text } : { side: 'new', line: line.newNo!, code: line.text }; return <Fragment key={index}><tr className={`diff-row diff-${line.kind}`}>
+            <td className="diff-no">{addButton(ref)}{line.oldNo}</td>
             <td className="diff-no">{line.newNo}</td>
             <td className="diff-sign">{line.kind === 'added' ? '+' : line.kind === 'removed' ? '−' : ''}</td>
             <td className="diff-code">{inline![hunkIndex].get(line) ?? line.text}{line.noNewline && <small className="diff-no-newline">⊘ 文件末尾没有换行</small>}</td>
-          </tr>)}
+          </tr>{noteRows([ref], 4)}</Fragment>; })}
         </Fragment>)}
       </tbody>
     </table>
