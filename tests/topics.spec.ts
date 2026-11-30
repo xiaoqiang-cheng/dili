@@ -50,6 +50,17 @@ test('projects form a tree with their sessions, loose sessions can be assigned, 
   await expect(scratch.locator('.topic-session-row', { hasText: loose.title })).toHaveCount(0);
   await channel.locator('.topic-channel-main').click();
   await expect(page).toHaveURL(new RegExp(`#/topics/${topic.id}$`));
+  await expect(channel.locator('.topic-channel-main')).toHaveAttribute('aria-current', 'true');
+  // Opening a member makes that member the current row; the project (bot) row
+  // must not keep the highlight while a private conversation is on screen.
+  const memberRow = channel.locator('.topic-session-row', { hasText: member.title });
+  await memberRow.locator('button').first().click();
+  await expect(page.getByRole('dialog', { name: `${member.title} 的私聊` })).toBeVisible();
+  await expect(memberRow).toHaveClass(/active/);
+  await expect(memberRow.locator('button').first()).toHaveAttribute('aria-current', 'true');
+  await expect(channel.locator('.topic-channel-main')).not.toHaveAttribute('aria-current', 'true');
+  await page.getByRole('button', { name: '关闭会话', exact: true }).click();
+  await expect(channel.locator('.topic-channel-main')).toHaveAttribute('aria-current', 'true');
   const view = page.locator('.topic-channel-view');
   // The first message is an ordinary row; the description lives behind the pin button.
   await expect(view.locator('.group-message').first()).toContainText('原帖：要讨论的事');

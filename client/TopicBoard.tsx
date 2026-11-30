@@ -72,8 +72,8 @@ function RowMenu({ label, icon, items }: { label: string; icon?: ReactNode; item
   </span>;
 }
 
-export function TopicList({ topics, sessions, coordinator, activeId, query, open, openSession, publish, pin, archive, edit, assign, actions }: {
-  topics: Group[]; sessions: Session[]; coordinator?: CoordinatorInfo | null; activeId: string | null; query: string;
+export function TopicList({ topics, sessions, coordinator, activeId, activeSessionId, query, open, openSession, publish, pin, archive, edit, assign, actions }: {
+  topics: Group[]; sessions: Session[]; coordinator?: CoordinatorInfo | null; activeId: string | null; activeSessionId?: string | null; query: string;
   open: (id: string) => void; openSession: (session: Session) => void; publish: () => void; pin: (topic: Group) => void; archive: (topic: Group) => void; edit: (topic: Group) => void; assign: (session: Session, topicId: string) => void;
   actions: SessionActions;
 }) {
@@ -105,8 +105,9 @@ export function TopicList({ topics, sessions, coordinator, activeId, query, open
   const sessionRow = (session: Session) => {
     const state = sessionState(session);
     const unread = session.unread > 0;
-    return <li key={session.id} className={`topic-session-row${unread ? ' unread' : ''}`}>
-      <button onClick={() => openSession(session)} title={session.report ? `${t(session.report.outcome === 'succeeded' ? 'topic.reportDone' : 'topic.reportFailed')}：${session.report.summary.slice(0, 120)}` : t('topic.openSession', { name: session.title })}>
+    const active = session.id === activeSessionId;
+    return <li key={session.id} className={`topic-session-row${unread ? ' unread' : ''}${active ? ' active' : ''}`}>
+      <button aria-current={active ? 'true' : undefined} onClick={() => openSession(session)} title={session.report ? `${t(session.report.outcome === 'succeeded' ? 'topic.reportDone' : 'topic.reportFailed')}：${session.report.summary.slice(0, 120)}` : t('topic.openSession', { name: session.title })}>
         <span className="topic-session-avatar"><BackendAvatar backend={session.backend} small />{unread && <b className="topic-channel-unread" aria-label={t('topic.newReplies', { count: session.unread })}>{session.unread > 99 ? '99+' : session.unread}</b>}</span>
         <span className="topic-channel-member-name">{session.title}</span>
         <time className="topic-session-time" dateTime={session.lastActivity}>{relativeTime(session.lastActivity)}</time>
@@ -124,10 +125,13 @@ export function TopicList({ topics, sessions, coordinator, activeId, query, open
     {shown.length || scratch.length ? <nav className="topic-channels" aria-label={t('topic.list')}>
       {shown.map(topic => {
         const members = sessions.filter(session => session.groupId === topic.id && !session.archived);
-        const active = topic.id === activeId;
-        // A search or the active project always shows through a folded one.
-        // A search always shows through a folded project; the active project folds like any other.
-        const closed = folded.has(topic.id) && !needle;
+        // A selected session is the current page, so the project row only reads
+        // as current when no private conversation is open above it.
+        const active = topic.id === activeId && !activeSessionId;
+        const holdsActiveSession = !!activeSessionId && members.some(session => session.id === activeSessionId);
+        // A search or the active session always shows through a folded project;
+        // otherwise a project folds like any other.
+        const closed = folded.has(topic.id) && !needle && !holdsActiveSession;
         const bot = projectCoordinator(topic.bot, coordinator ?? null);
         const projectGlyph = groupGlyph(members);
         const working = projectGlyph === 'working';
