@@ -25,8 +25,9 @@ function setup(script: Parameters<typeof fakeModel>[0], api: { baseUrl: string; 
   const store = new Store(':memory:');
   const model = fakeModel(script);
   const delivered: string[] = [];
-  const coordinator = new Coordinator({ store, api: async () => api, backends: () => backends, defaultCwd: () => '/tmp', readTranscript: async () => ({ messages: [{ id: 'm', role: 'assistant', text: '进度：完成一半' }], truncated: false }), deliver: async id => { delivered.push(id); store.updateDelivery(id, 'sent'); }, onChange() {}, fetcher: model.fetcher });
-  return { store, coordinator, model, delivered };
+  const created: string[] = [];
+  const coordinator = new Coordinator({ store, api: async () => api, backends: () => backends, defaultCwd: () => '/tmp', readTranscript: async () => ({ messages: [{ id: 'm', role: 'assistant', text: '进度：完成一半' }], truncated: false }), createAgent: async (groupId, input) => { const member = store.addSession({ backend: input.backend, title: input.title, cwd: input.cwd, groupId }); created.push(member.id); return store.updateSession(member.id, { createdBy: 'bot' }); }, deliver: async id => { delivered.push(id); store.updateDelivery(id, 'sent'); }, onChange() {}, fetcher: model.fetcher });
+  return { store, coordinator, model, delivered, created };
 }
 
 test('the coordinator answers a topic message with topic context and tools, then counts once as new', async t => {
@@ -42,9 +43,9 @@ test('the coordinator answers a topic message with topic context and tools, then
   await coordinator.idle(topic.id);
   const first = model.calls[0]!;
   assert.equal(first.model, 'deepseek-v4-flash');
-  assert.match(String(first.messages[0]!.content), /不能执行命令/);
+  assert.match(String(first.messages[0]!.content), /不执行命令/);
   assert.match(String(first.messages[1]!.content), /标题：登录页[\s\S]*\[#2\] 你（发言）：我们之前说先做什么？[\s\S]*用户说：我们之前说先做什么？/);
-  assert.deepEqual(first.tools!.map(tool => tool.function.name).sort(), ['dispatch_task', 'list_contacts', 'list_topics', 'propose_participant', 'read_message', 'read_messages', 'read_participant_history']);
+  assert.deepEqual(first.tools!.map(tool => tool.function.name).sort(), ['create_agent', 'dispatch_task', 'list_contacts', 'list_topics', 'read_message', 'read_messages', 'read_participant_history']);
   const answer = store.groupDetail(topic.id).messages.at(-1)!;
   assert.deepEqual([answer.agent, answer.kind, answer.senderName, answer.text, !!answer.pending], ['coordinator', 'reply', '嘀哩', '原帖说要先做登录页 [#1]。', false]);
   assert.equal(answer.sourceMessageId, asked.id);
@@ -55,8 +56,8 @@ test('the coordinator answers a topic message with topic context and tools, then
 test('dispatching delivers a coordinator task, and settled replies trigger one summary', async t => {
   const ids: { member?: string; outsider?: string } = {};
   const { store, coordinator, model, delivered } = setup([
-    () => ({ content: '', tool_calls: [{ id: 'bad', function: { name: 'dispatch_task', arguments: JSON.stringify({ participant_ids: [ids.outsider], text: 'x' }) } }, { id: 'ok', function: { name: 'dispatch_task', arguments: JSON.stringify({ participant_ids: [ids.member], text: '实现登录页' }) } }] }),
-    body => { const results = body.messages.filter(item => item.role === 'tool').map(item => String(item.content)); assert.match(results[0]!, /只能派给当前项目的会话/); assert.match(results[1]!, /前端：已发送/); return { content: '已交给前端。' }; },
+    () => ({ content: '', tool_calls: [{ id: 'bad', function: { name: 'dispatch_task', arguments: JSON.stringify({ participant_ids: [ids.outsider], text: 'x' }) } }, { id: 'ok', function: { name: 'dispatch_task', arguments: JSON.stringify({ participant_ids: [ids.member], text: '实现登录页' }) } }, { id: 'again', function: { name: 'dispatch_task', arguments: JSON.stringify({ participant_ids: [ids.member], text: '再派一次' }) } }] }),
+    body => { const results = body.messages.filter(item => item.role === 'tool').map(item => String(item.content)); assert.match(results[0]!, /只能派给当前项目的会话/); assert.match(results[1]!, /前端：已发送/); assert.match(results[2]!, /本轮已经给 前端 派过任务了/); return { content: '已交给前端。' }; },
     body => { assert.match(String(body.messages[1]!.content), /系统通知：你派给 前端 的任务/); return { content: '前端完成了：登录页已上线。' }; },
   ]);
   t.after(() => store.close());
@@ -69,6 +70,7 @@ test('dispatching delivers a coordinator task, and settled replies trigger one s
   const task = store.groupDetail(topic.id).messages.find(item => item.kind === 'task')!;
   assert.deepEqual([task.agent, task.senderName, task.recipientIds, task.awaitSummary], ['coordinator', '嘀哩', [ids.member], true]);
   assert.equal(delivered.length, 1);
+  assert.equal(store.groupDetail(topic.id).messages.filter(item => item.kind === 'task').length, 1);
   assert.match(store.delivery(delivered[0]!)!.text, /^【项目】/);
   // Not settled yet: no summary.
   coordinator.repliesChanged(); await coordinator.idle(topic.id);
@@ -104,23 +106,36 @@ test('without a configured API the coordinator says how to set one up; model err
   assert.match(broken.store.groupDetail(other.id).messages.at(-1)!.text, /嘀哩暂时无法回复：模型接口返回 500/);
 });
 
-test('proposals wait for the user; only real contacts and installed backends qualify', async t => {
-  const { store, coordinator } = setup([
+test('the bot creates an executor directly, then dispatches to the id it got back', async t => {
+  const { store, coordinator, delivered, created } = setup([
     () => ({ content: '', tool_calls: [
-      { id: 'a', function: { name: 'propose_participant', arguments: JSON.stringify({ contact_id: 'nope', reason: 'r' }) } },
-      { id: 'b', function: { name: 'propose_participant', arguments: JSON.stringify({ backend: 'claude', title: '设计', reason: 'r' }) } },
-      { id: 'c', function: { name: 'propose_participant', arguments: JSON.stringify({ backend: 'codex', title: '后端', reason: '需要写接口' }) } },
+      { id: 'a', function: { name: 'create_agent', arguments: JSON.stringify({ backend: 'claude', title: '设计' }) } },
+      { id: 'b', function: { name: 'create_agent', arguments: JSON.stringify({ backend: 'codex', title: '后端' }) } },
     ] }),
-    body => { const results = body.messages.filter(item => item.role === 'tool').map(item => String(item.content)); assert.match(results[0]!, /没有这个会话/); assert.match(results[1]!, /后端无效或未安装/); assert.match(results[2]!, /已创建提议 P-[0-9a-f]{4}/); return { content: '我提议新建「后端」，请批准。' }; },
+    body => {
+      const results = body.messages.filter(item => item.role === 'tool').map(item => String(item.content));
+      assert.match(results[0]!, /后端无效或未安装/);
+      const member = JSON.parse(results[1]!) as { session_id: string };
+      return { content: '', tool_calls: [{ id: 'c', function: { name: 'dispatch_task', arguments: JSON.stringify({ participant_ids: [member.session_id], text: '写登录接口' }) } }] };
+    },
+    body => {
+      assert.match(String(body.messages.filter(item => item.role === 'tool').at(-1)!.content), /后端：已发送/);
+      return { content: '已新建「后端」并把登录接口交给它。' };
+    },
   ]);
   t.after(() => store.close());
   const topic = store.addGroup('T', '', 'topic');
-  const asked = store.addMessage({ groupId: topic.id, kind: 'note', senderId: null, senderName: '你', recipientIds: [], text: '需要后端' });
+  const asked = store.addMessage({ groupId: topic.id, kind: 'note', senderId: null, senderName: '你', recipientIds: [], text: '写登录接口，还没有会话' });
   coordinator.trigger(topic.id, { type: 'message', messageId: asked.id });
   await coordinator.idle(topic.id);
-  const proposal = store.groupDetail(topic.id).messages.find(item => item.proposal)!.proposal!;
-  assert.deepEqual([proposal.status, proposal.create], ['pending', { backend: 'codex', title: '后端', cwd: '/tmp' }]);
-  assert.equal(store.sessions().length, 0);
+  assert.equal(created.length, 1);
+  const member = store.session(created[0]!)!;
+  assert.deepEqual([member.title, member.backend, member.groupId, member.cwd, member.createdBy], ['后端', 'codex', topic.id, '/tmp', 'bot']);
+  assert.equal(delivered.length, 1);
+  const task = store.groupDetail(topic.id).messages.find(item => item.kind === 'task')!;
+  assert.deepEqual(task.recipientIds, [member.id]);
+  const answer = store.groupDetail(topic.id).messages.find(item => item.agent === 'coordinator' && item.kind === 'reply')!;
+  assert.equal(answer.text, '已新建「后端」并把登录接口交给它。');
 });
 
 test('IM chats pair with a code, then reach the coordinator in their topic; commands stay deterministic', async t => {

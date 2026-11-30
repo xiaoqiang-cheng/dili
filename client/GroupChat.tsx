@@ -4,8 +4,8 @@ import type { ChatAttachment } from '../shared/attachments';
 import ImageAttachments from './ImageAttachments';
 import VoiceInput, { appendVoiceText } from './VoiceInput';
 import GroupImages from './GroupImages';
-import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Eye, FolderKanban, Pin, UserPlus, Maximize2, Minimize2, FolderGit2, FolderOpen, FolderPlus, GitMerge, RotateCcw, Trash2, ArrowLeft, ArrowRight, AtSign, Check, ChevronDown, ChevronUp, Columns3, LoaderCircle, MessageSquare, Plus, Quote, Send, Settings2, Share2, UserMinus, UsersRound, X } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronUp, Columns3, FolderGit2, FolderKanban, FolderOpen, FolderPlus, GitMerge, LoaderCircle, Maximize2, MessageSquare, Minimize2, Pin, Plus, Send, Settings2, Share2, Trash2, UserMinus, UserPlus, UsersRound, X } from 'lucide-react';
 import type { AgentChatSnapshot } from '../shared/chat';
 import type { CoordinatorInfo, Delivery, Group, GroupDetail, GroupMessage, Session, TopicProposal, WorktreeStatus } from '../shared/types';
 import { api } from './api';
@@ -13,44 +13,27 @@ import { BackendAvatar, StatusBadge } from './App';
 import { relativeTime } from './format';
 import ConversationPane from './ConversationPane';
 import Markdown from './Markdown';
-import ModalShell from './Modal';
 import TerminalPane from './TerminalPane';
 import { useCompactLayout } from './useCompactLayout';
 import './group-chat.css';
 import { useInputHistory } from './input-history';
 import CoordinatorAvatar from './CoordinatorAvatar';
-import { continuesPrevious } from './topics';
-import { t } from '../shared/i18n';
+import { t, type MessageKey } from '../shared/i18n';
+import { buildProjectTimeline, type CardState, type RunState, type TaskCard } from './project-timeline';
 
 const AgentChatPane = lazy(() => import('./AgentChatPane'));
 
-type GroupDraft = { attachments: ChatAttachment[]; text: string; kind: GroupMessage['kind']; recipients: string[]; sourceMessageId: string | null; references: string[] };
+/** The composer keeps only what a bot conversation needs: text and images. */
+type GroupDraft = { attachments: ChatAttachment[]; text: string };
 function readGroupDraft(groupId: string): GroupDraft {
   try {
     const draft = JSON.parse(sessionStorage.getItem(`sessiondeck.group-draft.${groupId}`) ?? 'null');
-    if (draft && typeof draft.text === 'string' && Array.isArray(draft.recipients)) return {
+    if (draft && typeof draft.text === 'string') return {
       attachments: Array.isArray(draft.attachments) ? draft.attachments.filter((item: ChatAttachment) => item && typeof item.id === 'string' && typeof item.name === 'string' && typeof item.type === 'string' && typeof item.size === 'number').slice(0, 8) : [],
-      text: draft.text.slice(0, 30000), kind: draft.kind === 'task' ? 'task' : 'note',
-      recipients: draft.recipients.filter((id: unknown) => typeof id === 'string'),
-      sourceMessageId: typeof draft.sourceMessageId === 'string' ? draft.sourceMessageId : null,
-      references: Array.isArray(draft.references) ? draft.references.filter((id: unknown) => typeof id === 'string') : [],
+      text: draft.text.slice(0, 30000),
     };
   } catch { /* Unavailable or stale browser storage must not block the workspace. */ }
-  return { attachments: [], text: '', kind: 'note', recipients: [], sourceMessageId: null, references: [] };
-}
-
-// Only confirmed choices route tasks. Typing or pasting a name alone never assigns it.
-function mentionRange(text: string, title: string): { start: number; end: number } | undefined {
-  const token = `@${title}`;
-  let start = text.indexOf(token);
-  while (start >= 0) {
-    const end = start + token.length;
-    if (end === text.length || /\s/.test(text[end])) return { start, end };
-    start = text.indexOf(token, start + 1);
-  }
-}
-function withMention(text: string, title: string): string {
-  return mentionRange(text, title) ? text : `@${title} ${text}`;
+  return { attachments: [], text: '' };
 }
 
 export interface GroupPost { attachments?: string[]; text: string; kind: GroupMessage['kind']; recipientIds: string[]; sourceMessageId?: string | null; references?: string[]; deliverNow?: boolean }
@@ -61,7 +44,7 @@ function openTask(detail: GroupDetail) {
   return (delivery: Omit<Delivery, 'text'>) => !delivery.replyMessageId || pendingReplies.has(delivery.replyMessageId);
 }
 
-/** A member's in-progress reply to a group task, polled while it streams. */
+/** A member's in-progress reply to a task, polled while it streams. */
 function useLiveReplies(members: Session[], detail: GroupDetail) {
   const [live, setLive] = useState<Record<string, string>>({});
   const open = openTask(detail);
@@ -97,6 +80,13 @@ function useLiveReplies(members: Session[], detail: GroupDetail) {
 
 const tail = (path: string) => path.replace(/\/$/, '').split('/').filter(Boolean).slice(-2).join('/') || path;
 
+const CARD_KEY: Record<CardState, MessageKey> = {
+  queued: 'bot.state.queued', working: 'bot.state.working', replied: 'bot.state.replied', failed: 'bot.state.failed', uncertain: 'bot.state.uncertain', cancelled: 'bot.state.cancelled',
+};
+const RUN_KEY: Record<RunState, MessageKey> = {
+  queued: 'bot.run.queued', working: 'bot.run.working', replied: 'bot.run.replied', failed: 'bot.run.failed', uncertain: 'bot.run.uncertain', cancelled: 'bot.run.cancelled',
+};
+
 /** Where a member works, and for an isolated worktree its branch, status, merge and cleanup. */
 function MemberPlacement({ member, workspace, busy, onChanged, onError }: { member: Session; workspace?: string; busy: boolean; onChanged: (text: string) => void; onError: (text: string) => void }) {
   const [status, setStatus] = useState<WorktreeStatus | null>(null);
@@ -104,7 +94,7 @@ function MemberPlacement({ member, workspace, busy, onChanged, onError }: { memb
   const worktree = member.worktree;
   const load = useCallback(async () => { if (worktree) setStatus(await api<WorktreeStatus>(`/sessions/${member.id}/worktree`).catch(() => null)); }, [member.id, worktree]);
   useEffect(() => { void load(); }, [load, member.status]);
-  if (!worktree) return <small className={`member-placement${workspace && member.cwd !== workspace ? ' mismatch' : ''}`} title={member.cwd}>{!workspace || member.cwd === workspace ? '共享群工作区' : `目录不同：${tail(member.cwd)}`}</small>;
+  if (!worktree) return <small className={`member-placement${workspace && member.cwd !== workspace ? ' mismatch' : ''}`} title={member.cwd}>{!workspace || member.cwd === workspace ? '项目目录' : `目录不同：${tail(member.cwd)}`}</small>;
   const act = async (path: string, done: string, confirm?: string) => {
     if (confirm && !window.confirm(confirm)) return;
     setWorking(true);
@@ -116,13 +106,13 @@ function MemberPlacement({ member, workspace, busy, onChanged, onError }: { memb
     <small title={worktree.path}><FolderGit2 size={12} />{worktree.branch}</small>
     {status && <small>{status.merged && !status.ahead ? '已合并' : `领先 ${status.ahead} 个提交`}{status.uncommitted ? ` · ${status.uncommitted} 处未提交` : ''}{status.behind ? ` · 落后 ${status.behind}` : ''}</small>}
     <span>
-      <button className="text-button" disabled={busy || working || !status?.ahead || !!status?.uncommitted} title={status?.uncommitted ? '成员还有未提交改动' : !status?.ahead ? '没有新的提交' : '合并到群工作区'} onClick={() => void act('merge', `已将 ${member.title} 的分支合并到群工作区`, `将 ${worktree.branch} 合并到群工作区当前分支？发生冲突时会自动撤销，不改动群工作区。`)}><GitMerge size={13} />合并</button>
+      <button className="text-button" disabled={busy || working || !status?.ahead || !!status?.uncommitted} title={status?.uncommitted ? '成员还有未提交改动' : !status?.ahead ? '没有新的提交' : '合并到项目目录'} onClick={() => void act('merge', `已将 ${member.title} 的分支合并到项目目录`, `将 ${worktree.branch} 合并到项目当前分支？发生冲突时会自动撤销，不改动项目目录。`)}><GitMerge size={13} />合并</button>
       <button className="text-button" disabled={busy || working || member.running} title={member.running ? '先停止这个成员' : '移入垃圾桶并删除工作树目录，保留分支'} onClick={() => void act('remove', `已清理 ${member.title} 的工作树`, `清理后成员会移入垃圾桶，工作树目录删除，分支 ${worktree.branch} 保留。${status && !status.merged ? '分支还没有合并，提交仍保存在分支里。' : ''}继续？`)}><Trash2 size={13} />清理</button>
     </span>
   </div>;
 }
 
-/** 嘀哩's proposal to add a participant: only the user can approve it. */
+/** A legacy proposal row: older rows may still need an answer. New sessions are created directly. */
 function TopicProposalCard({ proposal, decide, busy }: { proposal: TopicProposal; decide: (approve: boolean) => Promise<void>; busy: boolean }) {
   const [working, setWorking] = useState(false);
   const act = async (approve: boolean) => { setWorking(true); try { await decide(approve); } finally { setWorking(false); } };
@@ -149,80 +139,123 @@ function MemberPane({ member, chatCapable, open }: { member: Session; chatCapabl
   </section>;
 }
 
-export default function GroupChat({ coordinator, candidates = [], invite, active = true, onShare, group, detail, members, demo, busy, chatCapable, post, deliver, cancel, open, confirmReplace, loadOlder, loadingOlder, readSource, resolveDelivery, addMember, editGroup, editWorkspacePermissions, removeMember, markRead, back, openWorkspace, notify }: {
+interface TaskViewProps {
+  card: TaskCard;
+  membersById: Map<string, Session>;
+  busy: string | null;
+  expanded: Set<string>;
+  toggleExpanded: (id: string) => void;
+  open: (id: string, interactive?: boolean) => void;
+  deliver: (id: string, sessionId: string) => void;
+  cancel: (id: string) => void;
+  resolveDelivery: (delivery: Omit<Delivery, 'text'>, resolution: 'confirmed' | 'not_received' | 'cancelled') => void;
+  archiveMember: (member: Session) => void;
+}
+
+/** One dispatch: who it went to, what they answered, and what the user can do
+ * about it. This replaces the old member bubbles and delivery list. */
+function TaskView({ card, membersById, busy, expanded, toggleExpanded, open, deliver, cancel, resolveDelivery, archiveMember }: TaskViewProps) {
+  const textOpen = expanded.has(`task:${card.message.id}`);
+  const longTask = card.message.text.length > 220 || card.message.text.split('\n').length > 4;
+  const names = card.message.recipientIds.map(id => membersById.get(id)?.title ?? (id ? '已移出的会话' : '')).filter(Boolean);
+  return <section id={`group-message-${card.message.id}`} tabIndex={-1} className={`group-message kind-task bot-task ${card.state}`} aria-label={t('bot.taskLabel')}>
+    <header className="bot-task-head">
+      <span className="bot-task-title">{t('bot.taskTitle', { names: names.join('、') || '会话' })}</span>
+      <span className={`bot-task-state ${card.state}`}>{t(CARD_KEY[card.state])}</span>
+      {card.total > 1 && <span className="bot-task-count">{t('bot.repliedCount', { done: card.replied, total: card.total })}</span>}
+    </header>
+    <div className={`bot-task-text${longTask && !textOpen ? ' folded' : ''}`}>{card.message.text}</div>
+    {longTask && <button type="button" className="text-button" aria-expanded={textOpen} onClick={() => toggleExpanded(`task:${card.message.id}`)}>{textOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}{textOpen ? t('bot.taskFold') : t('bot.taskUnfold')}</button>}
+    <div className="bot-task-runs">
+      {card.runs.map(run => {
+        const member = membersById.get(run.delivery.sessionId);
+        const reply = run.reply;
+        const replyOpen = reply ? expanded.has(`reply:${reply.id}`) : false;
+        const longReply = !!reply && (reply.text.length > 700 || reply.text.split('\n').length > 10);
+        return <div className={`bot-run ${run.state}`} key={run.delivery.id}>
+          <div className="bot-run-head">
+            <button type="button" className="member-avatar-link" aria-label={t('bot.openSession')} onClick={() => open(run.delivery.sessionId, true)}>
+              {member ? <BackendAvatar backend={member.backend} small /> : <MessageSquare size={14} />}
+            </button>
+            <strong title={member?.title}>{member?.title ?? '已移出的会话'}</strong>
+            {member?.createdBy === 'bot' && <span className="bot-created">{t('bot.createdByBot')}</span>}
+            <span className={`bot-run-state ${run.state}`}>{t(RUN_KEY[run.state])}</span>
+            <span className="bot-run-actions delivery-state">
+              {run.delivery.status === 'pending' && <>
+                <button type="button" className="text-button" disabled={!!busy} onClick={() => deliver(run.delivery.id, run.delivery.sessionId)}>{busy === `deliver:${run.delivery.id}` ? <LoaderCircle size={13} className="spin" /> : <ArrowRight size={13} />}{t('bot.sendToSession')}</button>
+                <button type="button" className="text-button" disabled={!!busy} onClick={() => cancel(run.delivery.id)}>{t('bot.cancelSend')}</button>
+              </>}
+              {run.delivery.status === 'unknown' && <>
+                <button type="button" className="text-button" onClick={() => open(run.delivery.sessionId, true)}>{t('bot.checkSession')}</button>
+                <button type="button" className="text-button" disabled={!!busy} onClick={() => resolveDelivery(run.delivery, 'confirmed')}>{t('bot.checkReceived')}</button>
+                <button type="button" className="text-button" disabled={!!busy} onClick={() => resolveDelivery(run.delivery, 'not_received')}>{t('bot.checkMissing')}</button>
+              </>}
+              {member && member.createdBy === 'bot' && !member.running && !member.archived && <button type="button" className="text-button" disabled={!!busy} title={t('bot.undoHint')} onClick={() => archiveMember(member)}>{t('bot.undo')}</button>}
+              <button type="button" className="text-button" title={t('bot.openSession')} onClick={() => open(run.delivery.sessionId, true)}>进入<ArrowRight size={12} /></button>
+            </span>
+          </div>
+          {reply && reply.failed && <p className="bot-run-error" role="status">{reply.text}</p>}
+          {reply && !reply.failed && <div className={`bot-run-reply${longReply && !replyOpen ? ' folded' : ''}`}><Markdown text={reply.text} /></div>}
+          {longReply && <button type="button" className="text-button" aria-expanded={replyOpen} onClick={() => reply && toggleExpanded(`reply:${reply.id}`)}>{replyOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}{replyOpen ? t('bot.taskFold') : t('bot.replyUnfold')}</button>}
+        </div>;
+      })}
+    </div>
+    {!card.runs.length && <p className="bot-task-note">{t('bot.noRuns')}</p>}
+  </section>;
+}
+
+export default function GroupChat({ coordinator, active = true, onShare, group, detail, members, busy, chatCapable, post, deliver, cancel, open, loadOlder, loadingOlder, resolveDelivery, addMember, editGroup, editWorkspacePermissions, removeMember, archiveMember, markRead, back, openWorkspace, notify }: {
   /** 嘀哩's current agent, for its avatar; null until an API is configured. */
   coordinator?: CoordinatorInfo | null;
-  /** Contacts outside the project that @ can fork in. */
-  candidates?: Session[];
-  invite?: (source: Session) => Promise<Session | null>;
   active?: boolean;
   onShare?: () => void;
-  group: Group; detail: GroupDetail; members: Session[]; demo: boolean; busy: string | null;
+  group: Group; detail: GroupDetail; members: Session[]; busy: string | null;
   chatCapable: (member: Session) => boolean;
   post: (body: GroupPost) => Promise<boolean>;
   deliver: (id: string, sessionId: string) => void; cancel: (id: string) => void; open: (id: string, interactive?: boolean) => void;
-  confirmReplace: (message: GroupMessage, draft: string, proceed: () => void) => void;
-  loadOlder: () => Promise<void>; loadingOlder: boolean; readSource: (id: string) => Promise<GroupMessage>;
+  loadOlder: () => Promise<void>; loadingOlder: boolean;
   resolveDelivery: (delivery: Omit<Delivery, 'text'>, resolution: 'confirmed' | 'not_received' | 'cancelled') => void;
-  addMember: () => void; editGroup: () => void; editWorkspacePermissions?: () => void; removeMember: (member: Session) => void; markRead: () => void; back: () => void; openWorkspace: (member: Session) => void; notify: (text: string) => void;
+  addMember: () => void; editGroup: () => void; editWorkspacePermissions?: () => void; removeMember: (member: Session) => void; archiveMember: (member: Session) => void; markRead: () => void; back: () => void; openWorkspace: (member: Session) => void; notify: (text: string) => void;
 }) {
   const [draft] = useState(() => readGroupDraft(detail.group.id));
-  const [text, setText] = useState(() => draft.recipients.reduce((value, id) => {
-    const member = members.find(member => member.id === id && !member.archived);
-    return member ? withMention(value, member.title) : value;
-  }, draft.text));
+  const [text, setText] = useState(draft.text);
   const [images, setImages] = useState<ChatAttachment[]>(draft.attachments);
   const [uploading, setUploading] = useState(false), [voiceActive, setVoiceActive] = useState(false);
-  const [recipients, setRecipients] = useState<string[]>(draft.recipients);
-  const [sourceMessageId, setSourceMessageId] = useState<string | null>(draft.sourceMessageId);
-  const [references, setReferences] = useState<string[]>(draft.references);
-  const [only, setOnly] = useState<string | null>(null);
   const [split, setSplit] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [phoneMember, setPhoneMember] = useState<string | null>(null);
   const [membersOpen, setMembersOpen] = useState(false);
-  // Topic channels: a persistent participant column and a pinned opening post.
+  // A persistent executor column and a pinned opening post.
   const [membersAside, setMembersAside] = useState(() => { try { return localStorage.getItem('dili.topics.members') !== 'off'; } catch { return true; } });
   const [postOpen, setPostOpen] = useState(false);
-  const [deliveryOpen, setDeliveryOpen] = useState<Set<string>>(() => new Set());
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-  /** The "@query" being typed at the caret: its text and range in the draft. */
-  const [mention, setMention] = useState<{ query: string; start: number; end: number } | null>(null);
-  const [mentionIndex, setMentionIndex] = useState(0);
-  const mentionMenuId = useId();
-  const mentionMenuRef = useRef<HTMLDivElement>(null);
   const compact = useCompactLayout();
   const [visibleStart, setVisibleStart] = useState(() => Math.max(0, detail.messages.length - 200));
   const firstVisible = detail.page ? 0 : Math.min(visibleStart, Math.max(0, detail.messages.length - 1));
   const totalMessages = detail.page?.total ?? detail.messages.length;
   const earlierCount = detail.page ? Math.max(0, totalMessages - detail.messages.length) : firstVisible;
-  const [sourcePreview, setSourcePreview] = useState<GroupMessage | null>(null);
-  const sourceVersion = useRef(0);
-  useEffect(() => () => { sourceVersion.current++; }, []);
   const activeMembers = useMemo(() => members.filter(member => !member.archived), [members]);
-  const visibleMessages = useMemo(() => detail.messages.slice(firstVisible).filter(message => !only || message.senderId === only || message.recipientIds.includes(only)), [detail.messages, firstVisible, only]);
+  const visibleMessages = useMemo(() => detail.messages.slice(firstVisible), [detail.messages, firstVisible]);
+  const timeline = useMemo(() => buildProjectTimeline(visibleMessages, detail.deliveries), [visibleMessages, detail.deliveries]);
   const historyRef = useRef<HTMLDivElement>(null);
   const previousHistoryScroll = useRef<{ top: number; height: number } | null>(null);
-  const pendingMessageJump = useRef<string | null>(null);
   const followBottom = useRef(true);
   const currentDraftRef = useRef('');
-  currentDraftRef.current = JSON.stringify({ attachments: images, text, kind: recipients.length ? 'task' : 'note', recipients, sourceMessageId, references });
-  const messagesById = useMemo(() => new Map(detail.messages.map(message => [message.id, message])), [detail.messages]);
-  const messagePositions = useMemo(() => new Map(detail.messages.map((message, index) => [message.id, index])), [detail.messages]);
+  currentDraftRef.current = JSON.stringify({ attachments: images, text });
   const membersById = useMemo(() => new Map(members.map(member => [member.id, member])), [members]);
-  const deliveriesByMessage = useMemo(() => {
-    const index = new Map<string, Omit<Delivery, 'text'>[]>();
-    for (const delivery of detail.deliveries) {
-      const items = index.get(delivery.messageId);
-      if (items) items.push(delivery); else index.set(delivery.messageId, [delivery]);
-    }
-    return index;
-  }, [detail.deliveries]);
   const { live, streaming } = useLiveReplies(activeMembers, detail);
-  const sourceMessage = sourceMessageId ? messagesById.get(sourceMessageId) : undefined;
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const toggleExpanded = useCallback((id: string) => setExpanded(current => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; }), []);
+  const decideProposal = useCallback(async (id: string, approve: boolean) => {
+    try {
+      await api(`/groups/${group.id}/proposals/${encodeURIComponent(id)}`, { approve });
+      notify(t(approve ? 'coordinator.approvedToast' : 'coordinator.rejectedToast'));
+    } catch (cause) {
+      setLocalError(cause instanceof Error ? cause.message : t('coordinator.decideFailed'));
+    }
+  }, [group.id, notify]);
 
-  // Viewing the group reads its member replies, but only while this window is
+  // Viewing the project reads its member replies, but only while this window is
   // actually in front; replies that arrive in the background wait for focus.
   const staleReminders = activeMembers.filter(member => member.unread > 0 && member.status !== 'waiting_approval' && member.status !== 'error').map(member => `${member.id}:${member.unread}:${member.updatedAt}`).join(',');
   useEffect(() => {
@@ -234,23 +267,6 @@ export default function GroupChat({ coordinator, candidates = [], invite, active
     return () => { window.removeEventListener('focus', read); document.removeEventListener('visibilitychange', read); };
   }, [active, group.unread, group.updatedAt, staleReminders, markRead]);
 
-  const jumpToMessage = useCallback((id: string) => {
-    const element = document.getElementById(`group-message-${id}`);
-    if (element) {
-      element.scrollIntoView({ block: 'center', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
-      element.focus({ preventScroll: true });
-    } else {
-      const index = messagePositions.get(id);
-      if (index === undefined) {
-        const version = ++sourceVersion.current;
-        void readSource(id).then(message => { if (sourceVersion.current === version) setSourcePreview(message); }).catch(cause => { if (sourceVersion.current === version) setLocalError(cause.message); });
-        return;
-      }
-      setOnly(null);
-      pendingMessageJump.current = id;
-      setVisibleStart(current => Math.min(current, index));
-    }
-  }, [messagePositions, readSource]);
   const showEarlier = useCallback(() => {
     const history = historyRef.current;
     if (history) previousHistoryScroll.current = { top: history.scrollTop, height: history.scrollHeight };
@@ -259,245 +275,44 @@ export default function GroupChat({ coordinator, candidates = [], invite, active
   }, [detail.page, loadOlder]);
   useLayoutEffect(() => {
     const history = historyRef.current;
-    if (pendingMessageJump.current) {
-      const element = document.getElementById(`group-message-${pendingMessageJump.current}`);
-      element?.scrollIntoView({ block: 'center', behavior: 'instant' });
-      element?.focus({ preventScroll: true });
-      pendingMessageJump.current = null;
-      previousHistoryScroll.current = null;
-    } else if (previousHistoryScroll.current && history) {
+    if (!history) return;
+    if (previousHistoryScroll.current) {
       const previous = previousHistoryScroll.current;
       history.scrollTop = previous.top + history.scrollHeight - previous.height;
       previousHistoryScroll.current = null;
-    } else if (history && followBottom.current) history.scrollTop = history.scrollHeight;
-  }, [firstVisible, detail.messages[0]?.id, detail.messages.length, live, only]);
+    } else if (followBottom.current) history.scrollTop = history.scrollHeight;
+  }, [firstVisible, detail.messages[0]?.id, detail.messages.length, live, split]);
 
-  const forwardMessage = useCallback((message: GroupMessage) => {
-    const proceed = () => {
-      setText(message.text); setImages(message.attachments ?? []); setRecipients([]); setSourceMessageId(message.id); setLocalError('');
-      requestAnimationFrame(() => { composerRef.current?.focus(); composerRef.current?.scrollIntoView({ block: 'center' }); });
-    };
-    const current = JSON.parse(currentDraftRef.current) as GroupDraft;
-    if (current.attachments.length || current.text.trim() || current.recipients.length || current.sourceMessageId) confirmReplace(message, current.text, proceed);
-    else proceed();
-  }, [confirmReplace]);
-  /** A failed task goes back to the same member: original text and references, edited before sending. */
-  const reassign = useCallback((failure: GroupMessage) => {
-    const task = failure.sourceMessageId ? messagesById.get(failure.sourceMessageId) : undefined;
-    const proceed = () => {
-      const member = membersById.get(failure.senderId ?? '');
-      setImages(task?.attachments ?? []); setText(member ? withMention(task?.text ?? '', member.title) : task?.text ?? ''); setRecipients(member ? [member.id] : []); setSourceMessageId(null); setReferences(task?.references ?? []); setLocalError('');
-      requestAnimationFrame(() => { composerRef.current?.focus(); composerRef.current?.scrollIntoView({ block: 'center' }); });
-    };
-    const current = JSON.parse(currentDraftRef.current) as GroupDraft;
-    if (current.attachments.length || current.text.trim() || current.recipients.length || current.sourceMessageId) confirmReplace(failure, current.text, proceed);
-    else proceed();
-  }, [messagesById, membersById, confirmReplace]);
-  const quote = useCallback((message: GroupMessage) => {
-    setReferences(current => current.includes(message.id) ? current : [...current, message.id].slice(-20));
-    requestAnimationFrame(() => composerRef.current?.focus());
-  }, []);
   const [localError, setLocalError] = useState('');
   const [posting, setPosting] = useState(false);
   const postingRef = useRef(false);
-  const activeRecipients = recipients.filter(id => activeMembers.some(member => member.id === id && mentionRange(text, member.title)));
-  // A message that names nobody goes to 嘀哩, the project's coordinator.
-  const deliveryRecipients = activeRecipients;
-  const toggleRecipient = (id: string) => {
-    const member = membersById.get(id);
-    if (!member) return;
-    if (recipients.includes(id)) {
-      setRecipients(current => current.filter(item => item !== id));
-      setText(current => {
-        const range = mentionRange(current, member.title);
-        return range ? current.slice(0, range.start) + current.slice(range.end + (current[range.end] === ' ' ? 1 : 0)) : current;
-      });
-    } else {
-      setRecipients(current => [...current, id]);
-      setText(current => withMention(current, member.title));
-    }
-    setMention(null);
-  };
-  useEffect(() => {
-    const submitted = (event: Event) => {
-      const finished = (event as CustomEvent<{ groupId: string; draft: string }>).detail;
-      if (finished.groupId === detail.group.id && finished.draft === currentDraftRef.current) {
-        setText(''); setImages([]); setRecipients([]); setSourceMessageId(null); setReferences([]);
-      }
-    };
-    window.addEventListener('sessiondeck:group-draft-submitted', submitted);
-    return () => window.removeEventListener('sessiondeck:group-draft-submitted', submitted);
-  }, [detail.group.id]);
+
   useEffect(() => {
     try {
       const key = `sessiondeck.group-draft.${detail.group.id}`;
-      if (images.length || text || recipients.length || sourceMessageId || references.length) sessionStorage.setItem(key, currentDraftRef.current);
+      if (images.length || text) sessionStorage.setItem(key, currentDraftRef.current);
       else sessionStorage.removeItem(key);
     } catch { /* Draft persistence is optional when browser storage is disabled. */ }
-  }, [detail.group.id, text, recipients, sourceMessageId, references, images]);
+  }, [detail.group.id, text, images]);
 
-  // Typing "@name" anywhere (no space needed before it) offers members at the caret;
-  // choosing one expands it to a visible @name; deleting it cancels assignment.
-  const onText = (value: string, caret: number) => {
-    setText(value);
-    setMentionIndex(0);
-    setRecipients(current => current.filter(id => {
-      const member = membersById.get(id);
-      return member && mentionRange(value, member.title);
-    }));
-    const token = value.slice(0, caret).match(/@([^\s@]{0,20})$/);
-    setMention(token ? { query: token[1], start: caret - token[0].length, end: caret } : null);
-  };
-  // ↑/↓ recall what you posted here before, with the members it was addressed to.
-  const sentMessages = useMemo(() => detail.messages.filter(message => message.senderId === null && (message.kind === 'note' || message.kind === 'task') && message.text.trim()), [detail.messages]);
-  const draftRecipients = useRef<string[]>([]);
-  const historyKeyDown = useInputHistory(group.id, useMemo(() => sentMessages.map(message => message.text.trim()), [sentMessages]), text, (value, index, previous) => {
-    if (previous === null) draftRecipients.current = recipients;
-    setText(value); setMention(null);
-    setRecipients(index === null ? draftRecipients.current : sentMessages[index]!.recipientIds);
-  });
-  const memberIds = useMemo(() => new Set(activeMembers.map(member => member.id)), [activeMembers]);
-  // A bare "@" lists the project's own sessions; typing a name also offers
-  // contacts outside the project, which join as forks when chosen.
-  const mentionChoices = mention === null ? [] : [...activeMembers, ...(invite && mention.query ? candidates.filter(item => !memberIds.has(item.id)) : [])]
-    .filter(member => member.title.toLowerCase().includes(mention.query.toLowerCase())).slice(0, 12);
-  const selectedMentionIndex = Math.min(mentionIndex, Math.max(0, mentionChoices.length - 1));
-  const selectedMentionId = mentionChoices[selectedMentionIndex]?.id;
-  useEffect(() => {
-    mentionMenuRef.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
-  }, [selectedMentionId]);
-  const chooseMention = (choice: Session) => {
-    const range = mention;
-    if (!range) return;
-    // A contact outside the topic joins as a fork first; its new session is the one mentioned.
-    if (!memberIds.has(choice.id)) {
-      if (!invite) return;
-      setMention(null);
-      void invite(choice).then(joined => {
-        if (!joined) return;
-        const token = `@${joined.title} `;
-        setText(current => current.slice(0, range.start) + token + current.slice(range.end));
-        setRecipients(current => current.includes(joined.id) ? current : [...current, joined.id]);
-        requestAnimationFrame(() => { const field = composerRef.current; if (field) { field.focus(); field.setSelectionRange(range.start + token.length, range.start + token.length); } });
-      });
-      return;
-    }
-    const member = choice;
-    const token = `@${member.title} `;
-    setText(current => current.slice(0, range.start) + token + current.slice(range.end));
-    setRecipients(current => current.includes(member.id) ? current : [...current, member.id]);
-    setMention(null);
-    requestAnimationFrame(() => {
-      const field = composerRef.current;
-      if (!field) return;
-      field.focus(); field.setSelectionRange(range.start + token.length, range.start + token.length);
-    });
-  };
+  // ↑/↓ recall what you posted here before, like a shell.
+  const sentMessages = useMemo(() => detail.messages.filter(message => message.senderId === null && message.kind === 'note' && message.text.trim()), [detail.messages]);
+  const historyKeyDown = useInputHistory(group.id, useMemo(() => sentMessages.map(message => message.text.trim()), [sentMessages]), text, value => setText(value));
 
   const submit = async (event: FormEvent) => {
     event.preventDefault(); setLocalError('');
-    let messageText = text;
-    for (const id of activeRecipients) {
-      const member = membersById.get(id);
-      if (!member) continue;
-      let range = mentionRange(messageText, member.title);
-      while (range) {
-        messageText = messageText.slice(0, range.start) + messageText.slice(range.end + (messageText[range.end] === ' ' ? 1 : 0));
-        range = mentionRange(messageText, member.title);
-      }
-    }
-    messageText = messageText.trim();
-    if (!messageText && !images.length) { setLocalError('请输入任务正文，不能只发送 @ 成员'); return; }
+    const messageText = text.trim();
+    if (!messageText && !images.length) { setLocalError(t('bot.emptyMessage')); return; }
     if (postingRef.current || busy || uploading || voiceActive) return;
-    const submittedDraft = currentDraftRef.current;
-    const submittedGroupId = detail.group.id;
-    const task = deliveryRecipients.length > 0;
     postingRef.current = true; setPosting(true);
     try {
-      if (await post({ attachments: images.map(item => item.id), text: messageText, kind: task ? 'task' : 'note', recipientIds: deliveryRecipients, sourceMessageId, references: task ? references.filter(id => messagesById.has(id)) : [], deliverNow: task })) {
+      if (await post({ attachments: images.map(item => item.id), text: messageText, kind: 'note', recipientIds: [] })) {
         followBottom.current = true;
-        try {
-          const key = `sessiondeck.group-draft.${submittedGroupId}`;
-          if (sessionStorage.getItem(key) === submittedDraft) sessionStorage.removeItem(key);
-        } catch { /* The live composer still clears when storage is unavailable. */ }
-        window.dispatchEvent(new CustomEvent('sessiondeck:group-draft-submitted', { detail: { groupId: submittedGroupId, draft: submittedDraft } }));
+        setText(''); setImages([]);
+        try { sessionStorage.removeItem(`sessiondeck.group-draft.${detail.group.id}`); } catch { /* optional */ }
       }
     } finally { postingRef.current = false; setPosting(false); }
   };
-
-  const deliveryRow = (delivery: Omit<Delivery, 'text'>) => {
-    const member = membersById.get(delivery.sessionId);
-    const reply = delivery.replyMessageId ? messagesById.get(delivery.replyMessageId) : undefined;
-    return <div className="delivery-item" key={delivery.id}><span>{member ? <BackendAvatar backend={member.backend} small /> : <Send size={13} />}{member?.title || '项目会话'}</span>{delivery.status === 'pending' ? <div><span className="delivery-pending-note" title={delivery.lastError}>{delivery.lastError || '未发送'}</span><button className="text-button" disabled={!!busy || !member || member.archived} onClick={() => deliver(delivery.id, delivery.sessionId)}>{busy === `deliver:${delivery.id}` ? <LoaderCircle size={13} className="spin" /> : <ArrowRight size={13} />}{!demo && (member?.backend === 'dsh' || !!member && ['codex', 'claude', 'pi'].includes(member.backend) && member.interactionMode === 'chat') ? '发送到会话' : '填入会话'}</button><button className="icon-button" disabled={!!busy} aria-label="取消投递" title="取消投递" onClick={() => cancel(delivery.id)}><X size={13} /></button></div>
-      : delivery.status === 'unknown' ? <div className="delivery-uncertain"><span title={delivery.lastError}>结果待确认，请核对原生会话</span><button className="text-button" onClick={() => open(delivery.sessionId, true)}>进入核对</button><button className="text-button" disabled={!!busy} onClick={() => resolveDelivery(delivery, 'confirmed')}>已核对，已收到</button><button className="text-button" disabled={!!busy} onClick={() => resolveDelivery(delivery, 'not_received')}>已核对，未收到</button><button className="text-button" disabled={!!busy} onClick={() => resolveDelivery(delivery, 'cancelled')}>关闭投递</button></div>
-      : <span className="delivery-state">{reply ? <button className={`text-button${reply.failed ? ' delivery-failed' : ''}`} onClick={() => jumpToMessage(reply.id)}>{reply.failed ? '回复失败' : reply.pending ? '回复中' : '已回复'} <ArrowRight size={12} /></button> : delivery.status === 'sending' ? '投递中…' : delivery.status === 'sent' ? member?.status === 'running' ? '执行中…' : '已发送' : delivery.status === 'staged' ? '已填入 · 在私聊按回车发送' : '已取消'}{delivery.status === 'staged' && !reply && <button className="text-button" onClick={() => open(delivery.sessionId, true)}>进入 <ArrowRight size={12} /></button>}</span>}</div>;
-  };
-
-  /** A channel shows one quiet status line per message. Anything that needs the
-   * user (not sent, result to confirm, staged in a terminal) stays expanded. */
-  const topicDeliveries = (messageId: string, deliveries: Omit<Delivery, 'text'>[]) => {
-    if (!deliveries.length) return null;
-    const replied = deliveries.filter(delivery => { const reply = delivery.replyMessageId ? messagesById.get(delivery.replyMessageId) : undefined; return reply && !reply.pending; }).length;
-    const working = deliveries.filter(delivery => delivery.status === 'sending' || (delivery.status === 'sent' && membersById.get(delivery.sessionId)?.status === 'running')).length;
-    // Cancelled rows stay visible too: the user did that and should see it took.
-    const actionable = deliveries.some(delivery => delivery.status === 'pending' || delivery.status === 'unknown' || delivery.status === 'cancelled' || (delivery.status === 'staged' && !delivery.replyMessageId));
-    const shown = actionable || deliveryOpen.has(messageId);
-    return <div className="topic-delivery">
-      <button type="button" className="text-button topic-delivery-summary" aria-expanded={shown} aria-label={t('topic.deliveryDetails')} onClick={() => setDeliveryOpen(current => { const next = new Set(current); if (next.has(messageId)) next.delete(messageId); else next.add(messageId); return next; })}>
-        {shown ? <ChevronUp size={12} /> : <ChevronDown size={12} />}{t('topic.deliverySummary', { replied, total: deliveries.length })}{working > 0 && <span className="topic-delivery-working"><i />{t('topic.deliveryWorking', { count: working })}</span>}
-      </button>
-      {shown && <div className="delivery-list">{deliveries.map(deliveryRow)}</div>}
-    </div>;
-  };
-  const decideProposal = useCallback(async (id: string, approve: boolean) => {
-    try { await api(`/groups/${group.id}/proposals/${encodeURIComponent(id)}`, { approve }); notify(t(approve ? 'coordinator.approvedToast' : 'coordinator.rejectedToast')); }
-    catch (cause) { setLocalError(cause instanceof Error ? cause.message : t('coordinator.decideFailed')); }
-  }, [group.id, notify]);
-  const messageList = useMemo(() => <div ref={historyRef} className="message-list group-timeline" onScroll={event => { const element = event.currentTarget; followBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80; }}>
-    {totalMessages > 200 && <div className="history-range"><span>显示第 {earlierCount + 1}–{totalMessages} 条，共 {totalMessages} 条</span>{earlierCount > 0 && <button className="text-button" disabled={loadingOlder} onClick={showEarlier}>{loadingOlder ? '正在读取…' : `显示更早 ${Math.min(200, earlierCount)} 条`}</button>}</div>}
-    {visibleMessages.length ? visibleMessages.map((message, index) => {
-      const sender = message.senderId ? membersById.get(message.senderId) : undefined;
-      const deliveries = deliveriesByMessage.get(message.id) ?? [];
-      const previous = visibleMessages[index - 1];
-      const continued = continuesPrevious(previous, message);
-      const open_ = expanded.has(message.id);
-      // Long agent answers fold to their first lines; the rest expands in place.
-      const long = message.kind === 'reply' && (message.text.length > 900 || message.text.split('\n').length > 14);
-      const isMember = message.kind === 'reply' || message.kind === 'result';
-      const agent = message.agent === 'coordinator';
-      if (agent && message.pending) return <div className="group-live coordinator-thinking" key={message.id} aria-live="polite"><span className="message-avatar"><CoordinatorAvatar coordinator={coordinator} /></span><div className="message-body"><div className="message-heading"><strong>{t('coordinator.name')}</strong><span className="message-kind">{t('coordinator.thinking')}</span></div><div className="bubble group-typing"><i /><i /><i /></div></div></div>;
-      return <article id={`group-message-${message.id}`} tabIndex={-1} key={message.id} className={`group-message kind-${message.kind}${agent ? ' coordinator' : ''}${continued ? ' continued' : ''} ${message.senderId || agent ? '' : 'mine'}${message.failed ? ' failed' : ''}${message.pending ? ' pending' : ''}`}>
-        {agent ? <span className="message-avatar"><CoordinatorAvatar coordinator={coordinator} /></span> : sender ? <button className="message-avatar member-avatar-link" aria-label={`打开 ${sender.title} 的私聊`} onClick={() => open(sender.id, true)}><BackendAvatar backend={sender.backend} small /></button> : <span className="message-avatar">{message.senderId ? <MessageSquare size={16} /> : '我'}</span>}
-        <div className="message-body">
-          <div className="message-heading"><strong>{message.senderName || '我'}</strong><span className="message-kind">{agent ? (message.proposal ? t('coordinator.proposal') : message.kind === 'task' ? t('coordinator.dispatched') : message.failed ? t('coordinator.failed') : t('coordinator.role')) : message.via ? (message.kind === 'reply' ? '会话中的回复' : '在会话中') : message.kind === 'task' ? '发言' : message.failed ? '回复失败' : message.pending ? '仍在工作…' : message.kind === 'reply' ? '回复' : message.kind === 'result' ? '结果' : ''}</span>{message.via && message.kind !== 'reply' && <button className="text-button message-via" onClick={() => open(message.via!, true)}>{membersById.get(message.via)?.title ?? '参与者'} 的会话</button>}{message.channel && <span className="message-channel">{t(message.channel === 'weixin' ? 'im.fromWeixin' : 'im.fromFeishu')}</span>}<time>{relativeTime(message.createdAt)}</time></div>
-          <div className="bubble">
-            {message.sourceMessageId && <button className="message-source-link" onClick={() => jumpToMessage(message.sourceMessageId!)}><ArrowRight size={12} />{message.kind === 'reply' ? '回复' : '来源'}：{messagesById.get(message.sourceMessageId)?.senderName || '原消息'}<span>查看原消息</span></button>}
-            {message.recipientIds.length > 0 && <div className="message-recipients">{message.recipientIds.map(id => <button key={id} onClick={() => open(id)}>@{membersById.get(id)?.title || '已移入垃圾桶的成员'}</button>)}</div>}
-            {!!message.references?.length && <div className="message-references">{message.references.map(id => <button key={id} className="text-button" onClick={() => jumpToMessage(id)}><Quote size={12} />引用 {messagesById.get(id)?.senderName || '回答'}</button>)}</div>}
-            <GroupImages groupId={group.id} items={message.attachments} />
-            {message.kind === 'reply'
-              ? <div className="group-reply"><div className={`group-reply-answer${long && !open_ ? ' folded' : ''}`}><Markdown text={message.text} /></div>
-                {long && <button className="text-button" aria-expanded={open_} onClick={() => setExpanded(current => { const next = new Set(current); if (next.has(message.id)) next.delete(message.id); else next.add(message.id); return next; })}>{open_ ? <ChevronUp size={13} /> : <ChevronDown size={13} />}{open_ ? '收起' : '展开全文'}</button>}</div>
-              : <p>{message.text}</p>}
-            {message.proposal && <TopicProposalCard proposal={message.proposal} decide={approve => decideProposal(message.proposal!.id, approve)} busy={!!busy} />}
-          </div>
-          {topicDeliveries(message.id, deliveries)}
-          <div className="message-actions">
-            {message.failed && message.senderId && message.sourceMessageId && <button className="text-button" disabled={posting || !!busy} onClick={() => reassign(message)}><RotateCcw size={13} />重新指派</button>}
-            {isMember && !message.failed && !agent && <button className="text-button" disabled={posting} aria-pressed={references.includes(message.id)} onClick={() => quote(message)}><Quote size={13} />引用</button>}
-            {message.kind === 'reply' && message.senderId && !agent && <button className="text-button" onClick={() => open(message.senderId!, true)}><MessageSquare size={13} />在私聊中查看</button>}
-            {!agent && <button className="text-button" disabled={posting || !!busy} onClick={() => forwardMessage(message)}><ArrowRight size={13} />转交为任务</button>}
-          </div>
-        </div>
-      </article>;
-    }) : <div className="board-empty"><p>{only ? '这个会话在当前加载的消息里还没有发言。' : '还没有消息。直接说需求交给嘀哩，或 @ 某个会话；它们的回答会自动出现在这里。'}</p></div>}
-    {activeMembers.filter(member => member.interactionMode === 'chat' && (!only || member.id === only)).map(member => {
-      const delivery = detail.deliveries.filter(item => item.sessionId === member.id && (item.status === 'sent' || item.status === 'staged') && item.tag).at(-1);
-      return delivery?.tag ? <GroupMemberRequests key={`${member.id}:${delivery.tag}`} member={member} tag={delivery.tag} /> : null;
-    })}
-    {!only && streaming.map(member => <div className="group-live" key={member.id} aria-live="polite"><button className="message-avatar member-avatar-link" aria-label={`打开 ${member.title} 的私聊`} onClick={() => open(member.id, true)}><BackendAvatar backend={member.backend} small /></button><div className="message-body"><div className="message-heading"><strong>{member.title}</strong><span className="message-kind">正在回复…</span></div>{live[member.id] ? <div className="bubble group-live-text"><Markdown text={live[member.id]} /></div> : <div className="bubble group-typing"><i /><i /><i /></div>}</div></div>)}
-    {!only && activeMembers.filter(member => member.status === 'running' && member.interactionMode !== 'chat' && detail.deliveries.some(delivery => delivery.sessionId === member.id && (delivery.status === 'sent' || delivery.status === 'staged') && openTask(detail)(delivery))).map(member => <div className="group-live" key={member.id}><button className="message-avatar member-avatar-link" aria-label={`打开 ${member.title} 的私聊`} onClick={() => open(member.id, true)}><BackendAvatar backend={member.backend} small /></button><div className="message-body"><div className="message-heading"><strong>{member.title}</strong><span className="message-kind">正在执行…</span></div><div className="bubble group-typing"><i /><i /><i /></div></div></div>)}
-  </div>, [decideProposal, deliveryOpen, totalMessages, earlierCount, loadingOlder, visibleMessages, messagesById, membersById, deliveriesByMessage, busy, posting, demo, open, deliver, cancel, resolveDelivery, jumpToMessage, forwardMessage, quote, reassign, showEarlier, expanded, references, only, streaming, live, activeMembers, detail.deliveries]);
 
   const splitMembers = activeMembers;
   const sharedMember = activeMembers.find(member => !member.worktree && (!group.workspace || member.cwd === group.workspace));
@@ -505,7 +320,7 @@ export default function GroupChat({ coordinator, candidates = [], invite, active
   // Same as private chats: Esc or Ctrl/⌘+Shift+Enter leaves fullscreen.
   return <section className={`group-board group-chat topic-channel-view${fullscreen ? ' group-fullscreen' : ''}`} onKeyDown={event => {
     if (event.nativeEvent.isComposing || event.defaultPrevented) return;
-    if (event.key === 'Escape' && fullscreen && !mention) { event.preventDefault(); setFullscreen(false); }
+    if (event.key === 'Escape' && fullscreen) { event.preventDefault(); setFullscreen(false); }
     else if (event.key === 'Enter' && event.shiftKey && (event.ctrlKey || event.metaKey)) { event.preventDefault(); setFullscreen(value => !value); }
   }}>
     <header className="group-chat-header">
@@ -515,8 +330,8 @@ export default function GroupChat({ coordinator, candidates = [], invite, active
         {onShare && <button className="icon-button" aria-label="分享项目" title="分享项目" onClick={onShare}><Share2 size={16} /></button>}
         <button className={`icon-button${fullscreen ? ' active' : ''}`} aria-pressed={fullscreen} aria-label={fullscreen ? '退出项目全屏' : '全屏项目'} title={fullscreen ? '退出全屏（Esc）' : '全屏（Ctrl/⌘ + Shift + Enter）'} onClick={() => setFullscreen(value => !value)}>{fullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}</button>
         <button className="icon-button" aria-label="打开项目目录" title={group.workspace ? `项目目录：${group.workspace}` : '还没有项目目录'} disabled={!sharedMember} onClick={() => sharedMember && openWorkspace(sharedMember)}><FolderOpen size={16} /></button>
-        <button className={`icon-button${split ? ' active' : ''}`} aria-pressed={split} aria-label={split ? '退出分栏' : '一键分栏'} title={split ? '退出分栏' : '每个成员一栏，同时查看'} disabled={!activeMembers.length} onClick={() => setSplit(value => !value)}><Columns3 size={16} /></button>
-        {<button className="icon-button" aria-label={t('topic.add')} title={t('topic.addNote')} onClick={addMember}><UserPlus size={16} /></button>}
+        <button className={`icon-button${split ? ' active' : ''}`} aria-pressed={split} aria-label={split ? '退出分栏' : '一键分栏'} title={split ? '退出分栏' : '每个会话一栏，同时查看'} disabled={!activeMembers.length} onClick={() => setSplit(value => !value)}><Columns3 size={16} /></button>
+        <button className="icon-button" aria-label={t('bot.newSession')} title={t('bot.newSession')} onClick={addMember}><UserPlus size={16} /></button>
         {group.goal.trim() && <button className={`icon-button${postOpen ? ' active' : ''}`} aria-pressed={postOpen} aria-label={t(postOpen ? 'topic.hidePost' : 'topic.showPost')} title={t('topic.pinned')} onClick={() => setPostOpen(value => !value)}><Pin size={16} /></button>}
         {!compact && <button className={`icon-button${membersAside ? ' active' : ''}`} aria-pressed={membersAside} aria-label={t('topic.membersToggle')} title={t('topic.membersToggle')} onClick={() => setMembersAside(value => { try { localStorage.setItem('dili.topics.members', value ? 'off' : 'on'); } catch { /* optional */ } return !value; })}><Columns3 size={16} className="topic-aside-icon" /></button>}
         <button className={`icon-button${membersOpen ? ' active' : ''}`} aria-expanded={membersOpen} aria-label="项目会话" title="项目会话、目录权限" onClick={() => setMembersOpen(value => !value)}><UsersRound size={16} /></button>
@@ -525,11 +340,10 @@ export default function GroupChat({ coordinator, candidates = [], invite, active
       {membersOpen && <div className="group-members-panel" role="dialog" aria-label="项目会话">
         {editWorkspacePermissions && <button className="text-button" onClick={() => { setMembersOpen(false); editWorkspacePermissions(); }}><FolderPlus size={14} />目录权限</button>}
         {group.workspace && <div className="group-workspace-line" title={group.workspace}><FolderOpen size={13} />项目目录：{tail(group.workspace)}</div>}
-        {activeMembers.map(member => <div className="group-members-row" key={member.id}><button className="member-avatar-link" aria-label={`打开 ${member.title} 的私聊`} onClick={() => { setMembersOpen(false); open(member.id, true); }}><BackendAvatar backend={member.backend} small /></button><div className="group-members-info"><div><strong>{member.title}</strong><StatusBadge session={member} /></div><MemberPlacement member={member} workspace={group.workspace} busy={!!busy} onChanged={notify} onError={setLocalError} /></div><button className="icon-button" aria-label={`打开 ${member.title} 的工作区`} title="在资源管理器中查看文件与改动" onClick={() => openWorkspace(member)}><FolderOpen size={14} /></button><button className="text-button" onClick={() => { setMembersOpen(false); open(member.id, true); }}>私聊</button><button className="icon-button" aria-label={`将 ${member.title} 移出项目`} title="移出项目（保留会话）" onClick={() => removeMember(member)}><UserMinus size={14} /></button></div>)}
-        <button className="text-button" onClick={() => { setMembersOpen(false); addMember(); }}><Plus size={14} />{t('topic.add')}</button>
+        {activeMembers.map(member => <div className="group-members-row" key={member.id}><button className="member-avatar-link" aria-label={`打开 ${member.title} 的私聊`} onClick={() => { setMembersOpen(false); open(member.id, true); }}><BackendAvatar backend={member.backend} small /></button><div className="group-members-info"><div><strong>{member.title}</strong>{member.createdBy === 'bot' && <span className="bot-created">{t('bot.createdByBot')}</span>}<StatusBadge session={member} /></div><MemberPlacement member={member} workspace={group.workspace} busy={!!busy} onChanged={notify} onError={setLocalError} /></div><button className="icon-button" aria-label={`打开 ${member.title} 的工作区`} title="在资源管理器中查看文件与改动" onClick={() => openWorkspace(member)}><FolderOpen size={14} /></button><button className="text-button" onClick={() => { setMembersOpen(false); open(member.id, true); }}>私聊</button><button className="icon-button" aria-label={`将 ${member.title} 移出项目`} title="移出项目（保留会话）" onClick={() => removeMember(member)}><UserMinus size={14} /></button></div>)}
+        <button className="text-button" onClick={() => { setMembersOpen(false); addMember(); }}><Plus size={14} />{t('bot.newSession')}</button>
       </div>}
     </header>
-    {only && <div className="group-only-bar"><span>只看 {membersById.get(only)?.title}</span><button className="text-button" onClick={() => setOnly(null)}><X size={13} />查看全部</button></div>}
     <GroupCostPanel cost={detail.cost} />
     {postOpen && group.goal.trim() && <div className="topic-pinned-post" role="region" aria-label={t('topic.pinned')}><div className="topic-pinned-label"><Pin size={12} />{t('topic.pinned')}</div><Markdown text={group.goal} /></div>}
     <div className="topic-channel-columns">
@@ -537,52 +351,49 @@ export default function GroupChat({ coordinator, candidates = [], invite, active
       {split ? compact
         ? <div className="group-split phone"><div className="group-split-tabs" role="tablist">{splitMembers.map(member => <button key={member.id} role="tab" aria-selected={member.id === shownPhone?.id} onClick={() => setPhoneMember(member.id)}><BackendAvatar backend={member.backend} small />{member.title}</button>)}</div>{shownPhone && <MemberPane key={shownPhone.id} member={shownPhone} chatCapable={chatCapable(shownPhone)} open={() => open(shownPhone.id, true)} />}</div>
         : <div className="group-split" style={{ ['--group-columns' as string]: String(Math.min(4, splitMembers.length)) }}>{splitMembers.map(member => <MemberPane key={member.id} member={member} chatCapable={chatCapable(member)} open={() => open(member.id, true)} />)}</div>
-        : messageList}
-      {sourcePreview && <ModalShell title="来源消息" subtitle={sourcePreview.senderName} close={() => setSourcePreview(null)}><div className="modal-fields"><p className="draft-replace-preview">{sourcePreview.text}</p></div><div className="modal-footer"><button className="button secondary" onClick={() => { forwardMessage(sourcePreview); setSourcePreview(null); }}>转交为任务</button><button className="button primary" onClick={() => setSourcePreview(null)}>返回项目</button></div></ModalShell>}
-      <form className="message-composer group-composer" onSubmit={submit}>
-        <div className="recipient-picker"><span><AtSign size={13} />只发给</span>{activeMembers.map(member => <button type="button" disabled={posting} aria-pressed={recipients.includes(member.id)} key={member.id} className={recipients.includes(member.id) ? 'selected' : ''} onClick={() => toggleRecipient(member.id)}>{recipients.includes(member.id) && <Check size={12} />}<BackendAvatar backend={member.backend} small />{member.title}</button>)}{!activeMembers.length && <small>添加会话，或输入 @ 选择会话分叉加入</small>}</div>
-        {references.length > 0 && <div className="composer-references">{references.map(id => { const quoted = messagesById.get(id); return <span key={id} className="reference-chip"><Quote size={12} />{quoted?.senderName || '回答'}：{(quoted?.text || '').slice(0, 40)}<button type="button" className="icon-button" aria-label="取消引用" onClick={() => setReferences(current => current.filter(item => item !== id))}><X size={12} /></button></span>; })}</div>}
-        {sourceMessageId && <div className="composer-source"><button type="button" className="text-button" onClick={() => jumpToMessage(sourceMessageId)}><Share2 size={13} />来源：{sourceMessage?.senderName || '原消息'}<span>查看原消息</span></button><button type="button" className="icon-button" disabled={posting} aria-label="解除转交来源" title="解除来源，保留内容" onClick={() => setSourceMessageId(null)}><X size={13} /></button></div>}
-        {mentionChoices.length > 0 && <div ref={mentionMenuRef} id={mentionMenuId} className="mention-menu" role="listbox" aria-label="选择要 @ 的成员">{mentionChoices.map((member, index) => <button type="button" role="option" id={`${mentionMenuId}-${index}`} aria-selected={index === selectedMentionIndex} key={member.id} onMouseEnter={() => setMentionIndex(index)} onMouseDown={event => event.preventDefault()} onClick={() => chooseMention(member)}><BackendAvatar backend={member.backend} small />{member.title}{!memberIds.has(member.id) && <small className="mention-fork">分叉加入</small>}</button>)}</div>}
-        <ImageAttachments sessionId={group.id} scope="groups" actions={<><VoiceInput sessionId={group.id} scope="groups" disabled={posting || uploading} onActive={setVoiceActive} insert={speech => setText(current => appendVoiceText(current, speech))} /><span title="草稿保留在当前浏览器标签页；Enter 发送，Shift + Enter 换行">{activeRecipients.length ? `发送后立即投递给 ${activeRecipients.length} 个会话，回复会自动回到项目里。` : t('coordinator.hint')}{text && <small className="draft-note">草稿保留 · Enter 发送 · Shift + Enter 换行</small>}</span><button className="button primary small-button" disabled={!!busy || posting || uploading || voiceActive || (!text.trim() && !images.length)}>{busy === 'message' ? <LoaderCircle size={14} className="spin" /> : <Send size={14} />}发送</button></>} items={images} onChange={update => {
+        : <div ref={historyRef} className="message-list group-timeline" onScroll={event => { const element = event.currentTarget; followBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80; }}>
+          {totalMessages > 200 && <div className="history-range"><span>显示第 {earlierCount + 1}–{totalMessages} 条，共 {totalMessages} 条</span>{earlierCount > 0 && <button className="text-button" disabled={loadingOlder} onClick={showEarlier}>{loadingOlder ? '正在读取…' : `显示更早 ${Math.min(200, earlierCount)} 条`}</button>}</div>}
+          {timeline.length ? timeline.map(entry => {
+            if (entry.kind === 'task') return <TaskView key={entry.card.message.id} card={entry.card} membersById={membersById} busy={busy} expanded={expanded} toggleExpanded={toggleExpanded} open={open} deliver={deliver} cancel={cancel} resolveDelivery={resolveDelivery} archiveMember={archiveMember} />;
+            const message = entry.message;
+            const agent = message.agent === 'coordinator';
+            if (agent && message.pending) return <div className="group-live coordinator-thinking" key={message.id} aria-live="polite"><span className="message-avatar"><CoordinatorAvatar coordinator={coordinator} /></span><div className="message-body"><div className="message-heading"><strong>{t('coordinator.name')}</strong><span className="message-kind">{t('coordinator.thinking')}</span></div><div className="bubble group-typing"><i /><i /><i /></div></div></div>;
+            const sender = message.senderId ? membersById.get(message.senderId) : undefined;
+            const long = (agent || entry.kind === 'result') && message.text.length > 900;
+            const open_ = expanded.has(`message:${message.id}`);
+            return <article id={`group-message-${message.id}`} tabIndex={-1} key={message.id} className={`group-message kind-${message.kind}${agent ? ' coordinator' : ''}${message.senderId || agent ? '' : ' mine'}${message.failed ? ' failed' : ''}${message.pending ? ' pending' : ''}`}>
+              {agent ? <span className="message-avatar"><CoordinatorAvatar coordinator={coordinator} /></span> : sender ? <button className="message-avatar member-avatar-link" aria-label={`打开 ${sender.title} 的私聊`} onClick={() => open(sender.id, true)}><BackendAvatar backend={sender.backend} small /></button> : <span className="message-avatar">我</span>}
+              <div className="message-body">
+                <div className="message-heading"><strong>{message.senderName || '我'}</strong><span className="message-kind">{agent ? (message.proposal ? t('coordinator.proposal') : t('bot.role')) : entry.kind === 'result' ? t('bot.result') : message.failed ? '回复失败' : message.pending ? '仍在工作…' : ''}</span>{message.channel && <span className="message-channel">{t(message.channel === 'weixin' ? 'im.fromWeixin' : 'im.fromFeishu')}</span>}<time>{relativeTime(message.createdAt)}</time></div>
+                <div className={`bubble${long && !open_ ? ' folded' : ''}`}>
+                  <GroupImages groupId={group.id} items={message.attachments} />
+                  {agent || entry.kind === 'result' ? <Markdown text={message.text} /> : <p>{message.text}</p>}
+                  {message.proposal && <TopicProposalCard proposal={message.proposal} decide={approve => decideProposal(message.proposal!.id, approve)} busy={!!busy} />}
+                </div>
+                {long && <button type="button" className="text-button" aria-expanded={open_} onClick={() => toggleExpanded(`message:${message.id}`)}>{open_ ? <ChevronUp size={13} /> : <ChevronDown size={13} />}{open_ ? '收起' : '展开全文'}</button>}
+              </div>
+            </article>;
+          }) : <div className="board-empty"><p>{t('bot.empty')}</p></div>}
+          {activeMembers.filter(member => member.interactionMode === 'chat').map(member => {
+            const delivery = detail.deliveries.filter(item => item.sessionId === member.id && (item.status === 'sent' || item.status === 'staged') && item.tag).at(-1);
+            return delivery?.tag ? <GroupMemberRequests key={`${member.id}:${delivery.tag}`} member={member} tag={delivery.tag} /> : null;
+          })}
+          {streaming.map(member => <div className="group-live" key={member.id} aria-live="polite"><button className="message-avatar member-avatar-link" aria-label={`打开 ${member.title} 的私聊`} onClick={() => open(member.id, true)}><BackendAvatar backend={member.backend} small /></button><div className="message-body"><div className="message-heading"><strong>{member.title}</strong><span className="message-kind">{t('bot.working')}</span></div>{live[member.id] ? <div className="bubble group-live-text"><Markdown text={live[member.id]} /></div> : <div className="bubble group-typing"><i /><i /><i /></div>}</div></div>)}
+        </div>}
+      <form className="message-composer group-composer bot-composer" onSubmit={submit}>
+        <ImageAttachments sessionId={group.id} scope="groups" actions={<><VoiceInput sessionId={group.id} scope="groups" disabled={posting || uploading} onActive={setVoiceActive} insert={speech => setText(current => appendVoiceText(current, speech))} /><span title={t('bot.hint')}>{t('bot.hint')}{text && <small className="draft-note">草稿保留 · Enter 发送 · Shift + Enter 换行</small>}</span><button className="button primary small-button" disabled={!!busy || posting || uploading || voiceActive || (!text.trim() && !images.length)}>{busy === 'message' ? <LoaderCircle size={14} className="spin" /> : <Send size={14} />}{t('bot.send')}</button></>} items={images} onChange={update => {
           const saved = JSON.parse(currentDraftRef.current) as GroupDraft;
           saved.attachments = update(saved.attachments);
           currentDraftRef.current = JSON.stringify(saved);
           try { sessionStorage.setItem(`sessiondeck.group-draft.${group.id}`, currentDraftRef.current); } catch { /* Optional storage. */ }
           setImages(saved.attachments);
         }} onBusy={setUploading} disabled={posting}>
-        <textarea ref={composerRef} disabled={posting} aria-label="项目消息" aria-controls={mentionChoices.length ? mentionMenuId : undefined} aria-activedescendant={mentionChoices.length ? `${mentionMenuId}-${selectedMentionIndex}` : undefined} onKeyDown={event => {
-          // Chinese IME candidate selection must never send or pick a member.
+        <textarea ref={composerRef} disabled={posting} aria-label={t('bot.composerLabel')} onKeyDown={event => {
           if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-          // Delete a confirmed @ as one unit, including its separator.
-          const field = event.currentTarget;
-          if ((event.key === 'Backspace' || event.key === 'Delete') && field.selectionStart === field.selectionEnd) {
-            const caret = field.selectionStart;
-            for (const id of recipients) {
-              const member = membersById.get(id);
-              const range = member && mentionRange(text, member.title);
-              if (!range) continue;
-              const end = range.end + (text[range.end] === ' ' ? 1 : 0);
-              if ((event.key === 'Backspace' && caret > range.start && caret <= end) || (event.key === 'Delete' && caret >= range.start && caret < range.end)) {
-                event.preventDefault();
-                onText(text.slice(0, range.start) + text.slice(end), range.start);
-                setMention(null);
-                requestAnimationFrame(() => field.setSelectionRange(range.start, range.start));
-                return;
-              }
-            }
-          }
-          if (mentionChoices.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-            event.preventDefault();
-            setMentionIndex((selectedMentionIndex + (event.key === 'ArrowDown' ? 1 : -1) + mentionChoices.length) % mentionChoices.length);
-            return;
-          }
-          if (mentionChoices.length && !event.shiftKey && (event.key === 'Enter' || event.key === 'Tab')) { event.preventDefault(); chooseMention(mentionChoices[selectedMentionIndex]); return; }
-          if (event.key === 'Escape' && mention !== null) { event.preventDefault(); setMention(null); return; }
           if (historyKeyDown(event)) return;
           // Enter sends, Shift+Enter inserts a newline, like private chats.
           if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); }
-        }} onSelect={event => { const field = event.currentTarget; if (mention && (field.selectionStart < mention.start || field.selectionStart > mention.end + 1)) setMention(null); }} placeholder={activeRecipients.length ? '只发给 @ 的会话…' : t('topic.messageTo', { name: group.title })} value={text} onChange={event => onText(event.target.value, event.target.selectionStart)} rows={3} maxLength={30000} />
+        }} placeholder={t('bot.placeholder')} value={text} onChange={event => setText(event.target.value)} rows={3} maxLength={30000} />
         </ImageAttachments>
         {localError && <p role="alert" className="form-error">{localError}</p>}
       </form>
@@ -590,11 +401,10 @@ export default function GroupChat({ coordinator, candidates = [], invite, active
     {!compact && membersAside && <aside className="topic-members" aria-label={t('topic.members', { count: activeMembers.length })}>
       <h3>{t('topic.members', { count: activeMembers.length })}</h3>
       <div className="topic-coordinator-row" title={coordinator ? `${t('coordinator.name')} · ${coordinator.model}` : t('coordinator.notReady')}><span className="topic-member-avatar"><CoordinatorAvatar coordinator={coordinator} small /></span><span className="topic-member-text"><strong>{t('coordinator.name')}</strong><small>{coordinator ? `${t('coordinator.role')} · ${coordinator.model}` : t('coordinator.notReady')}</small></span></div>
-      <ul>{activeMembers.map(member => <li key={member.id} className={only === member.id ? 'selected' : ''}>
-        <button className="topic-member" onClick={() => open(member.id, true)} title={`打开 ${member.title} 的会话`}><span className="topic-member-avatar"><BackendAvatar backend={member.backend} small /><i className={`presence ${member.status === 'running' ? 'working' : member.running ? 'online' : 'offline'}`} /></span><span className="topic-member-text"><strong>{member.title}</strong><StatusBadge session={member} />{member.report && <small className={`topic-member-report ${member.report.outcome}`} title={member.report.summary}>{t(member.report.outcome === 'succeeded' ? 'topic.reportDone' : 'topic.reportFailed')} · {member.report.summary.replace(/\s+/g, ' ').slice(0, 60)}</small>}</span></button>
-        <button className="icon-button" aria-pressed={only === member.id} aria-label={`只看 ${member.title}`} title={`只看 ${member.title}`} onClick={() => { setOnly(current => current === member.id ? null : member.id); setSplit(false); }}><Eye size={13} /></button>
+      <ul>{activeMembers.map(member => <li key={member.id}>
+        <button className="topic-member" onClick={() => open(member.id, true)} title={`打开 ${member.title} 的会话`}><span className="topic-member-avatar"><BackendAvatar backend={member.backend} small /><i className={`presence ${member.status === 'running' ? 'working' : member.running ? 'online' : 'offline'}`} /></span><span className="topic-member-text"><strong>{member.title}</strong>{member.createdBy === 'bot' && <span className="bot-created">{t('bot.createdByBot')}</span>}<StatusBadge session={member} />{member.report && <small className={`topic-member-report ${member.report.outcome}`} title={member.report.summary}>{t(member.report.outcome === 'succeeded' ? 'topic.reportDone' : 'topic.reportFailed')} · {member.report.summary.replace(/\s+/g, ' ').slice(0, 60)}</small>}</span></button>
       </li>)}</ul>
-      <button className="text-button" onClick={addMember}><Plus size={13} />{t('topic.add')}</button>
+      <button className="text-button" onClick={addMember}><Plus size={13} />{t('bot.newSession')}</button>
     </aside>}
     </div>
   </section>;

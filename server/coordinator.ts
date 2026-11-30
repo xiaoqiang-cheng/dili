@@ -1,5 +1,4 @@
-import { randomBytes } from 'node:crypto';
-import type { Backend, BackendInfo, ConversationTranscript, GroupMessage, ImChannelKind, Session, TopicProposal } from '../shared/types.ts';
+import type { Backend, BackendInfo, ConversationTranscript, GroupMessage, ImChannelKind, Session } from '../shared/types.ts';
 import type { Store } from './store.ts';
 import { chatCompletion, LlmError, type LlmApi, type LlmMessage, type LlmTool } from './llm.ts';
 import { coordinatorRules, machineRules, topicSnapshot } from './coordinator-context.ts';
@@ -7,7 +6,7 @@ import { coordinatorRules, machineRules, topicSnapshot } from './coordinator-con
 /** Default model for the coordinator; the key and URL come from the user's
  * managed dsh/Pi API configuration. */
 export const COORDINATOR_MODEL = 'deepseek-v4-flash';
-const MAX_STEPS = 6, MAX_DISPATCH = 2, MAX_PROPOSALS = 3, TOOL_RESULT = 12_000;
+const MAX_STEPS = 8, MAX_DISPATCH = 3, MAX_CREATE = 2, TOOL_RESULT = 12_000;
 
 export type CoordinatorTrigger =
   | { type: 'message'; messageId: string; channel?: ImChannelKind }
@@ -23,6 +22,9 @@ export interface CoordinatorOptions {
   backends(): BackendInfo[];
   defaultCwd(): string;
   readTranscript(session: Session): Promise<ConversationTranscript>;
+  /** Creates an executor session in the project without starting it. The bot
+   * uses this instead of asking the user for approval; the card is undoable. */
+  createAgent(groupId: string, input: { backend: Backend; title: string; cwd: string }): Promise<Session>;
   /** Sends one pending delivery to its member now (starting it if needed). */
   deliver(deliveryId: string): Promise<unknown>;
   onChange(): void;
@@ -33,7 +35,6 @@ export interface CoordinatorOptions {
 
 const clip = (text: string, max = TOOL_RESULT) => text.length > max ? `${text.slice(0, max)}…（已截断）` : text;
 const json = (value: unknown) => clip(JSON.stringify(value, null, 1));
-const proposalId = () => `P-${randomBytes(2).toString('hex')}`;
 
 /** What an IM message got routed to; `reply` is what 嘀哩 says back in IM. */
 export interface RouteResult { projectId: string | null; reply: string }
@@ -48,9 +49,9 @@ const TOOLS: LlmTool[] = [
   { name: 'read_message', description: '读取当前项目某条消息的全文。', parameters: { type: 'object', properties: { n: { type: 'integer', description: '消息编号，即 [#n] 里的 n' } }, required: ['n'] } },
   { name: 'read_participant_history', description: '读取某个参与者自己会话里最近的对话（含用户直接在它会话里说的话），用于了解它的进度和上下文。', parameters: { type: 'object', properties: { participant_id: { type: 'string' }, limit: { type: 'integer', description: '条数，默认 12，最多 30' } }, required: ['participant_id'] } },
   { name: 'list_topics', description: '列出用户的其他项目（标题、会话、最近消息），用于回答跨项目的问题。', parameters: { type: 'object', properties: { query: { type: 'string', description: '按标题或内容筛选，可省略' } } } },
-  { name: 'dispatch_task', description: '把一项工作派给当前项目里的会话（只在用户要求或同意时使用）。参与者完成后，你会收到通知并负责汇总。', parameters: { type: 'object', properties: { participant_ids: { type: 'array', items: { type: 'string' } }, text: { type: 'string', description: '任务说明：要做什么、验收标准' }, reference_ns: { type: 'array', items: { type: 'integer' }, description: '要一并发给参与者的回答编号 [#n]' } }, required: ['participant_ids', 'text'] } },
-  { name: 'propose_participant', description: '提议让一个现有会话分叉加入项目（contact_id），或新建一个 AI 会话（backend + title）。需要用户批准后才生效。', parameters: { type: 'object', properties: { contact_id: { type: 'string' }, backend: { type: 'string', enum: ['claude', 'codex', 'dsh', 'pi'] }, title: { type: 'string' }, reason: { type: 'string' } }, required: ['reason'] } },
-  { name: 'list_contacts', description: '列出可以拉进项目的现有会话（id、名称、后端、工作目录）。', parameters: { type: 'object', properties: { query: { type: 'string' } } } },
+  { name: 'dispatch_task', description: '把一项工作派给当前项目里的会话，直接发送并启动空闲的图形会话。用户提出需求时直接使用，不用先问。派完要告诉用户你派给了谁。', parameters: { type: 'object', properties: { participant_ids: { type: 'array', items: { type: 'string' } }, text: { type: 'string', description: '任务说明：要做什么、验收标准、不要做什么' }, reference_ns: { type: 'array', items: { type: 'integer' }, description: '要一并发给执行者的回答编号 [#n]' } }, required: ['participant_ids', 'text'] } },
+  { name: 'create_agent', description: '在当前项目新建一个执行会话（不启动、不派活）。现有会话都不合适时使用；创建后拿到返回的 session_id，再用 dispatch_task 派活。用户会看到可撤销的新建记录。', parameters: { type: 'object', properties: { backend: { type: 'string', enum: ['claude', 'codex', 'dsh', 'pi'], description: '必须是已安装的后端' }, title: { type: 'string', description: '会话名，写成它负责的事' }, why: { type: 'string', description: '为什么现有会话不合适（一句话）' } }, required: ['backend', 'title'] } },
+  { name: 'list_contacts', description: '列出可以拉进项目的现有会话（id、名称、后端、工作目录）。一般不需要：除非用户明确要求复用项目外的一个会话。', parameters: { type: 'object', properties: { query: { type: 'string' } } } },
 ];
 
 /** Dili's own topic coordinator: a thin tool-calling loop over Dili's topic
@@ -155,7 +156,7 @@ export class Coordinator {
       return;
     }
     const api: LlmApi = { baseUrl: configured.baseUrl, apiKey: configured.apiKey, model: configured.model ?? this.options.model ?? COORDINATOR_MODEL };
-    const state = { dispatched: 0, proposed: 0, actions: [] as string[] };
+    const state = { dispatched: 0, created: 0, dispatchedTo: [] as string[], actions: [] as string[] };
     const messages: LlmMessage[] = [
       { role: 'system', content: coordinatorRules(channel) },
       { role: 'user', content: `${this.snapshot(groupId)}\n\n## 需要你回应的${triggers.length > 1 ? `（${triggers.length} 条，一并回应）` : ''}\n${triggers.map(item => this.describe(groupId, item)).join('\n')}` },
@@ -206,7 +207,7 @@ export class Coordinator {
 
   private members(groupId: string) { return this.options.store.sessions().filter(item => item.groupId === groupId && !item.archived); }
 
-  private async tool(groupId: string, name: string, args: Record<string, unknown>, state: { dispatched: number; proposed: number; actions: string[] }): Promise<string> {
+  private async tool(groupId: string, name: string, args: Record<string, unknown>, state: { dispatched: number; created: number; dispatchedTo: string[]; actions: string[] }): Promise<string> {
     const { store } = this.options;
     const int = (value: unknown, fallback: number, max: number) => Math.max(1, Math.min(max, Number.isInteger(value) ? value as number : fallback));
     const line = (message: GroupMessage & { sequence?: number }) => ({ n: message.sequence, from: message.senderName, kind: message.kind, ...(message.recipientIds.length ? { to: message.recipientIds.map(id => store.session(id)?.title ?? id) } : {}), text: clip(message.text, 600), at: message.createdAt });
@@ -244,6 +245,11 @@ export class Coordinator {
         const ids = Array.isArray(args.participant_ids) ? [...new Set(args.participant_ids.filter((id): id is string => typeof id === 'string'))] : [];
         const recipients = ids.map(id => members.find(item => item.id === id)).filter((item): item is Session => !!item);
         if (!recipients.length || recipients.length !== ids.length) return '参与者 id 无效：只能派给当前项目的会话（用参与者列表里的 id）';
+        // One task per session per run. Models sometimes retry a dispatch after
+        // seeing a start failure, which used to leave duplicate tasks behind.
+        const repeated = recipients.filter(item => state.dispatchedTo.includes(item.id));
+        if (repeated.length) return `本轮已经给 ${repeated.map(item => item.title).join('、')} 派过任务了；投递失败的任务保留为待发送，用户可在执行卡里重试。不要重复派，改派给别的会话或等它回复。`;
+        state.dispatchedTo.push(...recipients.map(item => item.id));
         const text = typeof args.text === 'string' ? args.text.trim() : '';
         if (!text) return '任务说明不能为空';
         const references = (Array.isArray(args.reference_ns) ? args.reference_ns : []).filter(Number.isInteger).map(n => store.messageAt(groupId, n as number))
@@ -251,39 +257,36 @@ export class Coordinator {
         const task = store.addMessage({ groupId, kind: 'task', agent: 'coordinator', senderId: null, senderName: '嘀哩', recipientIds: recipients.map(item => item.id), text, awaitSummary: true, ...(references.length ? { references } : {}) });
         state.dispatched++;
         this.options.onChange();
+        let sent = 0;
         const results = await Promise.all(store.deliveries().filter(item => item.messageId === task.id).map(async delivery => {
           const member = store.session(delivery.sessionId)!;
-          try { await this.options.deliver(delivery.id); return `${member.title}：已发送`; }
-          catch (cause) { return `${member.title}：未发送（${cause instanceof Error ? cause.message : '投递失败'}），用户可在项目题里重试`; }
+          try { await this.options.deliver(delivery.id); sent++; return `${member.title}：已发送`; }
+          catch (cause) { return `${member.title}：未发送（${cause instanceof Error ? cause.message : '投递失败'}）`; }
         }));
         state.actions.push(`已派给 ${recipients.map(item => item.title).join('、')}`);
+        // A created task is never re-created just because its delivery failed:
+        // the card keeps it pending and the user can retry it in place.
+        if (!sent) return `任务已创建（消息 ${task.id}），但投递未成功：\n${results.join('\n')}\n它保留为待发送，用户可在执行卡里重试；不要重复派同一任务。`;
         return results.join('\n');
       }
-      case 'propose_participant': {
-        if (state.proposed >= MAX_PROPOSALS) return '本次提议已经够多了';
-        const reason = typeof args.reason === 'string' ? args.reason.trim().slice(0, 500) : '';
-        if (!reason) return '请写明理由';
-        let proposal: TopicProposal;
-        if (typeof args.contact_id === 'string' && args.contact_id) {
-          const contact = store.session(args.contact_id);
-          if (!contact || contact.archived) return '没有这个会话（用 list_contacts 查 id）';
-          if (contact.groupId === groupId) return '这个会话已经在项目里';
-          const backend = this.options.backends().find(item => item.id === contact.backend);
-          if (!backend?.capabilities.fork || !contact.nativeSessionId || contact.forkPending) return `${contact.title} 目前无法分叉（后端不支持或会话尚未启动过），可以改为新建 AI`;
-          proposal = { id: proposalId(), status: 'pending', reason, fork: { contactId: contact.id, title: contact.title } };
-        } else {
-          const backend = args.backend as Backend;
-          if (!this.options.backends().some(item => item.id === backend && item.installed)) return '后端无效或未安装；可选：' + this.options.backends().filter(item => item.installed).map(item => item.id).join('、');
-          const title = typeof args.title === 'string' ? args.title.trim().slice(0, 120) : '';
-          if (!title) return '新建 AI 需要名称（title）';
-          const cwd = this.members(groupId)[0]?.cwd ?? this.options.store.group(groupId)?.workspace ?? this.options.defaultCwd();
-          proposal = { id: proposalId(), status: 'pending', reason, create: { backend, title, cwd } };
+      case 'create_agent': {
+        if (state.created >= MAX_CREATE) return '本次已经新建过会话了，先用现有的执行者';
+        const backend = args.backend as Backend;
+        const installed = this.options.backends().filter(item => item.installed);
+        if (!installed.some(item => item.id === backend)) return '后端无效或未安装；可选：' + installed.map(item => item.id).join('、');
+        const title = typeof args.title === 'string' ? args.title.trim().slice(0, 120) : '';
+        if (!title) return '新建会话需要名称（title）';
+        // New executors work in the project directory like the rest of the project.
+        const cwd = this.options.store.group(groupId)?.workspace ?? this.members(groupId)[0]?.cwd ?? this.options.defaultCwd();
+        try {
+          const member = await this.options.createAgent(groupId, { backend, title, cwd });
+          state.created++;
+          this.options.onChange();
+          state.actions.push(`新建了会话「${member.title}」`);
+          return json({ session_id: member.id, title: member.title, backend: member.backend, cwd: member.cwd });
+        } catch (cause) {
+          return `新建失败：${cause instanceof Error ? cause.message : '未知错误'}`;
         }
-        store.addCoordinatorMessage(groupId, { text: proposal.fork ? `提议把「${proposal.fork.title}」分叉加入项目：${reason}` : `提议新建 ${proposal.create!.backend} 参与者「${proposal.create!.title}」：${reason}`, proposal });
-        state.proposed++;
-        this.options.onChange();
-        state.actions.push(`已提议 ${proposal.id}`);
-        return `已创建提议 ${proposal.id}，等待用户批准（用户可点「同意」，或在 IM 里回复「同意 ${proposal.id}」）。`;
       }
       default: return `没有这个工具：${name}`;
     }

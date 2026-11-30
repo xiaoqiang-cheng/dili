@@ -59,13 +59,14 @@ test('contacts, native terminal, fork and directed group collaboration work in t
   expect((await page.request.post(`/api/sessions/${forked.id}/start`, { data: {}, headers })).ok()).toBeTruthy();
   await page.goto(`/#/topics/${project.id}`);
   await expect(page.getByLabel('项目消息')).toBeVisible();
-  // @-assignment sends at once; a running terminal member gets the task staged.
-  await page.getByLabel('项目消息').fill('请验证卡片改名，保留原始联系人。');
-  await page.locator('.recipient-picker').getByRole('button', { name: /群组实现成员/ }).click();
-  await page.getByRole('button', { name: '发送', exact: true }).click();
+  // The project page is bot-only; a task created through the same HTTP contract
+  // the bot uses shows up as an execution card with its delivery actions.
+  const posted = await page.request.post(`/api/groups/${project.id}/messages`, { data: { text: '请验证卡片改名，保留原始联系人。', kind: 'task', recipientIds: [forked.id] }, headers });
+  expect(posted.ok()).toBeTruthy();
+  await page.reload();
   await expect(page.getByText('请验证卡片改名，保留原始联系人。', { exact: true })).toBeVisible();
-  await expect(page.getByText('已填入 · 在私聊按回车发送')).toBeVisible();
-  await page.locator('.delivery-state').getByRole('button', { name: /进入/ }).click();
+  // A running terminal member stages the task; the card opens its native input.
+  await page.locator('.bot-task').filter({ hasText: '请验证卡片改名' }).getByRole('button', { name: '发送到会话', exact: true }).click();
   await expect(page.getByRole('dialog', { name: '群组实现成员 的私聊' })).toBeVisible();
   await page.locator('.xterm-helper-textarea').press('Enter');
   await page.getByRole('button', { name: '分享结果到项目', exact: true }).click();
@@ -73,7 +74,6 @@ test('contacts, native terminal, fork and directed group collaboration work in t
   await page.getByRole('button', { name: '分享到项目', exact: true }).click();
   await page.getByRole('button', { name: '关闭会话', exact: true }).click();
   await expect(page.getByText('已确认：原始联系人保留，群内成员可独立纠正。', { exact: true })).toBeVisible();
-  await expect(page.getByText('已填入 · 在私聊按回车发送')).toBeVisible();
   await page.screenshot({ path: 'artifacts/group.png', fullPage: true });
   expect(errors).toEqual([]);
 });
@@ -538,64 +538,6 @@ test('unrelated session updates do not reload group history, while group revisio
   await page.evaluate(() => (window as unknown as { testEventSource: EventSource }).testEventSource.dispatchEvent(new Event('open')));
   await expect.poll(() => historyRequests).toBeGreaterThan(initial + 1);
   await expect(page.getByLabel('项目消息')).toHaveValue('让无关事件完成渲染');
-});
-
-test('group messages become editable directed tasks with persistent source and explicit draft replacement', async ({ page }) => {
-  const group = await createTestGroup(page, '群组转交回归');
-  const headers = await mutationHeaders(page.request);
-  const state = await (await page.request.get('/api/state')).json();
-  const memberResponse = await page.request.post('/api/sessions', { data: { title: '转交来源成员', backend: 'codex', cwd: state.defaultCwd, groupId: group.id }, headers });
-  expect(memberResponse.ok()).toBeTruthy();
-  const member = await memberResponse.json();
-  const sourceResponse = await page.request.post(`/api/groups/${group.id}/messages`, { data: { text: '原始成员结果：先验证边界条件。', kind: 'result', senderId: member.id }, headers });
-  expect(sourceResponse.ok()).toBeTruthy();
-  const source = await sourceResponse.json();
-  let automaticDeliveryRequests = 0;
-  page.on('request', request => { if (/\/api\/(?:deliveries\/[^/]+\/send|sessions\/[^/]+\/start)$/.test(request.url())) automaticDeliveryRequests++; });
-  await page.goto(`/#/groups/${group.id}`);
-  const original = page.locator(`#group-message-${source.id}`);
-  await expect(original).toContainText('原始成员结果：先验证边界条件。');
-  const composer = page.getByLabel('项目消息');
-  await composer.fill('必须保留的已有草稿');
-  await original.getByRole('button', { name: '转交为任务', exact: true }).click();
-  const replacement = page.getByRole('dialog', { name: '替换当前项目草稿？' });
-  await expect(replacement.getByText('必须保留的已有草稿', { exact: true })).toBeVisible();
-  await replacement.getByRole('button', { name: '保留当前草稿', exact: true }).click();
-  await expect(composer).toHaveValue('必须保留的已有草稿');
-  await original.getByRole('button', { name: '转交为任务', exact: true }).click();
-  await replacement.getByRole('button', { name: '替换为转交任务', exact: true }).click();
-  await expect(composer).toHaveValue(source.text);
-  await expect(page.locator('.composer-source')).toContainText('转交来源成员');
-  await composer.fill(`${source.text}\n请补充失败重试测试。`);
-  await page.locator('.recipient-picker').getByRole('button', { name: /转交来源成员/ }).click();
-  await page.reload();
-  await expect(composer).toHaveValue(`@转交来源成员 ${source.text}\n请补充失败重试测试。`);
-  await expect(page.locator('.composer-source')).toContainText('转交来源成员');
-  await expect(page.locator('.recipient-picker').getByRole('button', { name: /转交来源成员/ })).toHaveAttribute('aria-pressed', 'true');
-  await page.locator('.composer-source').getByRole('button', { name: /查看原消息/ }).click();
-  await expect(original).toBeFocused();
-  await page.getByRole('button', { name: '解除转交来源', exact: true }).click();
-  await expect(page.locator('.composer-source')).not.toBeVisible();
-  await expect(composer).toHaveValue(`@转交来源成员 ${source.text}\n请补充失败重试测试。`);
-  await original.getByRole('button', { name: '转交为任务', exact: true }).click();
-  await replacement.getByRole('button', { name: '替换为转交任务', exact: true }).click();
-  await composer.fill(`${source.text}\n请由你完成第二轮验证。`);
-  await page.locator('.recipient-picker').getByRole('button', { name: /转交来源成员/ }).click();
-  await page.getByRole('button', { name: '发送', exact: true }).click();
-  const task = page.locator('.group-message.kind-task').filter({ hasText: '第二轮验证' });
-  await expect(task).toBeVisible();
-  await expect(task.locator('.message-source-link')).toContainText('转交来源成员');
-  await task.locator('.message-source-link').click();
-  await expect(original).toBeFocused();
-  const detail = await (await page.request.get(`/api/groups/${group.id}`)).json() as import('../shared/types').GroupDetail;
-  const submitted = detail.messages.find(message => message.sourceMessageId === source.id)!;
-  expect(submitted.text).toContain('第二轮验证');
-  expect(detail.deliveries.find(item => item.messageId === submitted.id)?.status).toBe('pending');
-  // Delivery is now performed atomically by the message endpoint.
-  expect(automaticDeliveryRequests).toBe(0);
-  await expect(composer).toHaveValue('');
-  await expect(page.locator('.composer-source')).not.toBeVisible();
-  await page.screenshot({ path: 'artifacts/group-handoff.png', fullPage: true, animations: 'disabled' });
 });
 
 test('execution filters distinguish an attached idle process from an active task, and unread filters retain reminders', async ({ page }) => {
