@@ -3,7 +3,7 @@ import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Ellipsis, FileDiff,
 import type { WorktreeStatus } from '../shared/types';
 import type { AppState, Backend, CoordinatorInfo, CoordinatorSource, Group, GroupMessage, Session } from '../shared/types';
 import { projectCoordinator } from '../shared/coordinator-model';
-import { groupGlyph, sessionGlyph } from './session-state';
+import { glyphTone, groupGlyph, sessionGlyph } from './session-state';
 import CoordinatorAvatar from './CoordinatorAvatar';
 import { api } from './api';
 import { BACKEND, BackendAvatar, STATUS } from './App';
@@ -111,7 +111,7 @@ export function TopicList({ topics, sessions, coordinator, activeId, query, open
         <span className="topic-channel-member-name">{session.title}</span>
         <time className="topic-session-time" dateTime={session.lastActivity}>{relativeTime(session.lastActivity)}</time>
         <span className="topic-session-line">{sessionLine(session)}</span>
-        {state !== 'idle' && <i className={`topic-session-state glyph-${state}`} aria-label={t(`glyph.${state}`)} />}
+        <i className={`topic-session-state glyph-${state} glyph-tone-${glyphTone(state)}`} aria-label={t(`glyph.${state}`)} />
       </button>{rowMenu(session, true)}
     </li>;
   };
@@ -131,7 +131,7 @@ export function TopicList({ topics, sessions, coordinator, activeId, query, open
         const bot = projectCoordinator(topic.bot, coordinator ?? null);
         const projectGlyph = groupGlyph(members);
         const working = projectGlyph === 'working';
-        const waiting = projectGlyph === 'needs-you' || projectGlyph === 'failed';
+        const attention = projectGlyph === 'needs-you' ? 'wait' : projectGlyph === 'failed' ? 'bad' : null;
         const trees = [...sessionsByWorktree(members)].sort((a, b) => Number(!!b.branch && pins.has(`${topic.id}:${b.branch}`)) - Number(!!a.branch && pins.has(`${topic.id}:${a.branch}`)));
         return <section key={topic.id} className={`topic-channel topic-project${active ? ' active' : ''}${topic.unread ? ' unread' : ''}${topic.workspace ? '' : ' no-root'}`}>
           <button className="topic-channel-main" aria-current={active ? 'true' : undefined} title={`${topic.workspace ?? t('topic.noRoot')}\n${topicPreview(topic)}\n${bot ? `${t('coordinator.name')} · ${bot.model}` : t('coordinator.notReady')}`} onClick={() => open(topic.id)}>
@@ -141,7 +141,7 @@ export function TopicList({ topics, sessions, coordinator, activeId, query, open
             {!topic.workspace && <small className="topic-row-note">{t('topic.noRoot')}</small>}
             {topic.pinned && <Pin size={11} className="topic-channel-pin" aria-label={t('topic.unpin')} />}
             {working && <i className="topic-channel-working" title={t('topic.working')} aria-label={t('topic.working')} />}
-            {waiting && <i className="topic-channel-waiting" aria-hidden="true" />}
+            {attention && <i className={`topic-channel-waiting ${attention}`} aria-hidden="true" />}
             {!!topic.unread && <b className="topic-channel-unread" aria-label={t('topic.newReplies', { count: topic.unread })}>{topic.unread > 99 ? '99+' : topic.unread}</b>}
           </button>
           <span className="topic-channel-actions">
@@ -166,7 +166,7 @@ export function TopicList({ topics, sessions, coordinator, activeId, query, open
             const treeState = groupGlyph(tree.sessions);
             return <div key={tree.key} className="topic-worktree">
               <div className="topic-worktree-row">
-                <button className="topic-worktree-head" title={`${tree.branch}\n${inside.worktree?.path ?? ''}`} onClick={() => actions.openWorktree(inside)}><FolderGit2 size={12} /><span className="topic-worktree-name">{name}</span>{pinned && <Pin size={10} className="topic-channel-pin" aria-label={t('topic.unpin')} />}{treeState !== 'idle' && <i className={`topic-session-state glyph-${treeState}`} aria-label={t(`glyph.${treeState}`)} />}<WorktreeSummary inside={inside} stateKey={tree.sessions.map(item => `${item.id}:${item.status}:${item.lastActivity}`).join(',')} /><small>{t('topic.worktreeSessions', { count: tree.sessions.length })}</small></button>
+                <button className="topic-worktree-head" title={`${tree.branch}\n${inside.worktree?.path ?? ''}`} onClick={() => actions.openWorktree(inside)}><FolderGit2 size={12} /><span className="topic-worktree-name">{name}</span>{pinned && <Pin size={10} className="topic-channel-pin" aria-label={t('topic.unpin')} />}<i className={`topic-session-state glyph-${treeState} glyph-tone-${glyphTone(treeState)}`} aria-label={t(`glyph.${treeState}`)} /><WorktreeSummary inside={inside} stateKey={tree.sessions.map(item => `${item.id}:${item.status}:${item.lastActivity}`).join(',')} /><small>{t('topic.worktreeSessions', { count: tree.sessions.length })}</small></button>
                 <button className="icon-button" aria-label={t('topic.worktreeAdd')} title={t('topic.worktreeAdd')} onClick={() => actions.joinWorktree(topic, inside)}><Plus size={13} /></button>
                 <RowMenu label={t('topic.worktreeMenu', { name })} items={[
                   { label: t('topic.worktreeDiff'), icon: <FileDiff size={14} />, onSelect: () => actions.openWorktree(inside) },
@@ -190,7 +190,7 @@ export function TopicList({ topics, sessions, coordinator, activeId, query, open
             <span className="topic-channel-member-name">{session.title}</span>
             <time className="topic-session-time" dateTime={session.lastActivity}>{relativeTime(session.lastActivity)}</time>
             <span className="topic-session-line">{sessionLine(session)}</span>
-            {sessionState(session) !== 'idle' && <i className={`topic-session-state glyph-${sessionState(session)}`} aria-label={t(`glyph.${sessionState(session)}`)} />}
+            <i className={`topic-session-state glyph-${sessionState(session)} glyph-tone-${glyphTone(sessionState(session))}`} aria-label={t(`glyph.${sessionState(session)}`)} />
           </button>
           {projects.length > 0 && (assigning === session.id
             ? <select autoFocus aria-label={t('topic.assign')} value="" onBlur={() => setAssigning(null)} onChange={event => { if (event.target.value) assign(session, event.target.value); setAssigning(null); }}><option value="">{t('topic.assign')}</option>{projects.map(project => <option key={project.id} value={project.id}>{project.title}</option>)}</select>

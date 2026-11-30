@@ -23,6 +23,8 @@ async function seedTopic(request: APIRequestContext, title: string) {
   await request.post(`/api/groups/${topic.id}/messages`, { data: { text: '第一条想法', kind: 'task', recipientIds: [member.id] }, headers });
   // Two shared results from one participant within five minutes merge.
   for (const text of ['参与者的结论', '紧接着补充一句']) await request.post(`/api/groups/${topic.id}/messages`, { data: { text, kind: 'result', senderId: member.id, recipientIds: [] }, headers });
+  // A plain note from me: this is the one that reads as my own chat bubble.
+  await request.post(`/api/groups/${topic.id}/messages`, { data: { text: '这条是我的普通消息', kind: 'note', recipientIds: [] }, headers });
   return { topic, member };
 }
 
@@ -51,11 +53,12 @@ test('projects form a tree with their sessions, loose sessions can be assigned, 
   const view = page.locator('.topic-channel-view');
   // The first message is an ordinary row; the description lives behind the pin button.
   await expect(view.locator('.group-message').first()).toContainText('原帖：要讨论的事');
-  // One sender within five minutes: the second note continues the first.
-  await expect(view.locator('.group-message.continued')).toHaveCount(1);
-  // Flat flow: my messages are left aligned like everyone else's.
-  const mine = view.locator('.group-message.mine').first();
-  expect(await mine.evaluate(element => getComputedStyle(element).flexDirection)).toBe('row');
+  // Addressed tasks fold into execution cards; only my plain notes stay bubbles.
+  await expect(view.locator('.group-message.bot-task')).toHaveCount(2);
+  // Chat-like: my own messages sit on the right, bot replies stay on the left.
+  const mine = view.locator('.group-message.mine', { hasText: '这条是我的普通消息' });
+  await expect(mine).toBeVisible();
+  expect(await mine.evaluate(element => getComputedStyle(element).flexDirection)).toBe('row-reverse');
   await view.getByRole('button', { name: '展开项目说明' }).click();
   await expect(view.locator('.topic-pinned-post')).toContainText('原帖：要讨论的事');
   await expect(view.locator('.topic-members')).toContainText(member.title);

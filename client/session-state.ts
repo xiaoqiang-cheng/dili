@@ -7,6 +7,23 @@ import type { Session } from '../shared/types';
  */
 export type Glyph = 'working' | 'needs-you' | 'done' | 'failed' | 'idle' | 'unknown';
 
+/**
+ * The UI only paints four semantic tones plus the animated working state:
+ * idle and done are both "ok" (the badge text distinguishes them), failed and
+ * error are both "bad", needs-you is "wait", unknown is the dashed neutral.
+ */
+export type GlyphTone = 'working' | 'wait' | 'ok' | 'bad' | 'unknown';
+
+export function glyphTone(glyph: Glyph): GlyphTone {
+  switch (glyph) {
+    case 'working': return 'working';
+    case 'needs-you': return 'wait';
+    case 'done': case 'idle': return 'ok';
+    case 'failed': return 'bad';
+    default: return 'unknown';
+  }
+}
+
 export function sessionGlyph(session: Pick<Session, 'status' | 'running' | 'report'>): Glyph {
   switch (session.status) {
     case 'running': return 'working';

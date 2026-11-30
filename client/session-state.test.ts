@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { groupGlyph, restartable, sessionGlyph } from './session-state.ts';
+import { glyphTone, groupGlyph, restartable, sessionGlyph } from './session-state.ts';
 
 const s = (status: string, extra: Record<string, unknown> = {}) => ({ status, running: status === 'running', ...extra }) as never;
 
@@ -15,6 +15,18 @@ test('each status maps to one glyph; a finished report turns idle into done or f
   assert.equal(sessionGlyph(s('stopped', { report: { outcome: 'succeeded' } })), 'done');
   assert.equal(sessionGlyph(s('idle', { report: { outcome: 'failed' } })), 'failed');
   assert.equal(sessionGlyph(s('running', { report: { outcome: 'succeeded' } })), 'working', 'a new run outranks an old report');
+});
+
+test('idle and done share one tone; error and a failed report share the other; needs-you is its own', () => {
+  assert.equal(glyphTone('idle'), 'ok');
+  assert.equal(glyphTone('done'), 'ok');
+  assert.equal(glyphTone('failed'), 'bad');
+  assert.equal(glyphTone('needs-you'), 'wait');
+  assert.equal(glyphTone('working'), 'working');
+  assert.equal(glyphTone('unknown'), 'unknown');
+  // A status error and an idle session with a failed report map to the same glyph,
+  // so they also share the same tone.
+  assert.equal(glyphTone(sessionGlyph(s('error'))), glyphTone(sessionGlyph(s('idle', { report: { outcome: 'failed' } }))));
 });
 
 test('needs-you outranks everything in a group; empty is idle', () => {
