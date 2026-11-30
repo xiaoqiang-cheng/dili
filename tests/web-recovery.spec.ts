@@ -198,43 +198,48 @@ test('a trashed session can be permanently cleaned from Dili after confirmation'
   expect((await readState(page.request)).sessions.some(item => item.id === session.id)).toBe(false);
 });
 
-test('directed group delivery stays pending on failure, retries once, and cancellation updates the board', async ({ page }) => {
+test('directed group delivery stays pending on failure, retries once, and cancellation updates the card', async ({ page }) => {
   await readState(page.request);
   await installTransportHandles(page);
   const group = await mutate<Group>(page.request, '/groups', { title: '定向投递恢复回归', goal: '验证失败不丢失待办' });
   const member = await createSession(page.request, '投递恢复成员', group.id);
+  const headers = await mutationHeaders(page.request);
+  const post = async (text: string) => {
+    const response = await page.request.post(`/api/groups/${group.id}/messages`, { data: { kind: 'task', text, recipientIds: [member.id] }, headers });
+    expect(response.ok()).toBeTruthy();
+  };
   try {
     await page.goto(`/#/groups/${group.id}`);
-    await page.getByLabel('项目消息').fill('RECOVERY-TASK-ONE');
-    await page.locator('.recipient-picker').getByRole('button', { name: /投递恢复成员/ }).click();
-    // Immediate delivery fails for a stopped terminal member and stays pending.
-    await page.getByRole('button', { name: '发送', exact: true }).click();
+    // A task without deliverNow stays pending, exactly like one the bot writes.
+    await post('RECOVERY-TASK-ONE');
+    const task = page.locator('.bot-task').filter({ hasText: 'RECOVERY-TASK-ONE' });
+    await expect(task).toBeVisible();
+    // Delivery fails for a stopped terminal member and stays pending.
+    await task.getByRole('button', { name: '发送到会话', exact: true }).click();
     await expect(page.locator('.error-banner')).toContainText('请先进入并启动目标会话');
-    const task = page.locator('.group-message').filter({ hasText: 'RECOVERY-TASK-ONE' });
     let detail = await (await page.request.get(`/api/groups/${group.id}`)).json() as GroupDetail;
     const delivery = detail.deliveries.find(item => item.messageId === detail.messages.find(message => message.text === 'RECOVERY-TASK-ONE')?.id)!;
     expect(delivery.status).toBe('pending');
     await mutate(page.request, `/sessions/${member.id}/start`);
     const deliveryId = delivery.id;
     await page.route(`**/api/deliveries/${deliveryId}/send`, route => route.fulfill({ status: 503, json: { error: '模拟投递暂时不可用' } }));
-    await task.getByRole('button', { name: '填入会话', exact: true }).click();
+    await task.getByRole('button', { name: '发送到会话', exact: true }).click();
     await expect(page.getByRole('alert')).toContainText('模拟投递暂时不可用');
     const freshSnapshot = await readState(page.request);
     await page.evaluate(snapshot => (window as unknown as { recoverySource: EventSource }).recoverySource.dispatchEvent(new MessageEvent('state', { data: JSON.stringify(snapshot) })), freshSnapshot);
     await expect(page.getByRole('alert')).toContainText('模拟投递暂时不可用');
-    await expect(task.getByRole('button', { name: '填入会话', exact: true })).toBeEnabled();
+    await expect(task.getByRole('button', { name: '发送到会话', exact: true })).toBeEnabled();
     await page.unroute(`**/api/deliveries/${deliveryId}/send`);
-    await task.getByRole('button', { name: '填入会话', exact: true }).click();
+    await task.getByRole('button', { name: '发送到会话', exact: true }).click();
     await expect(page.getByRole('dialog', { name: `${member.title} 的私聊` })).toBeVisible();
     await page.getByRole('button', { name: '关闭会话', exact: true }).click();
-    await expect(page.getByText('已填入 · 在私聊按回车发送')).toBeVisible();
-    // Stopped again, the next task stays pending and can be cancelled.
+    // Stopped again, the next task stays pending and can be cancelled from its card.
     await mutate(page.request, `/sessions/${member.id}/stop`);
-    await page.getByLabel('项目消息').fill('RECOVERY-TASK-CANCEL');
-    await page.locator('.recipient-picker').getByRole('button', { name: /投递恢复成员/ }).click();
-    await page.getByRole('button', { name: '发送', exact: true }).click();
-    await page.locator('.group-message').filter({ hasText: 'RECOVERY-TASK-CANCEL' }).getByRole('button', { name: '取消投递', exact: true }).click();
-    await expect(page.getByText('已取消', { exact: true })).toBeVisible();
+    await post('RECOVERY-TASK-CANCEL');
+    const cancelled = page.locator('.bot-task').filter({ hasText: 'RECOVERY-TASK-CANCEL' });
+    await expect(cancelled).toBeVisible();
+    await cancelled.getByRole('button', { name: '取消发送', exact: true }).click();
+    await expect(cancelled.locator('.bot-task-state')).toHaveText('已取消');
     detail = await (await page.request.get(`/api/groups/${group.id}`)).json() as GroupDetail;
     const ownMessages = detail.messages.filter(message => message.text.startsWith('RECOVERY-TASK-'));
     expect(ownMessages).toHaveLength(2);
@@ -433,15 +438,15 @@ test('uncertain deliveries require an explicit checked result before retrying', 
     return route.fulfill({ json: detail.deliveries[0] });
   });
   await page.goto(`/#/groups/${group.id}`);
-  await expect(page.getByText('结果待确认，请核对原生会话')).toBeVisible();
-  await expect(page.getByRole('button', { name: '填入会话', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: '已核对，已收到', exact: true })).toBeVisible();
+  await expect(page.getByText('结果待确认')).toBeVisible();
+  await expect(page.getByRole('button', { name: '发送到会话', exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '已收到', exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.getByRole('button', { name: '已核对，未收到', exact: true }).click();
-  await expect(page.getByRole('button', { name: '填入会话', exact: true })).toBeEnabled();
+  await page.getByRole('button', { name: '未收到', exact: true }).click();
+  await expect(page.getByRole('button', { name: '发送到会话', exact: true })).toBeEnabled();
   expect(resolutions).toBe(1);
-  await expect(page.getByText('结果待确认，请核对原生会话')).toHaveCount(0);
+  await expect(page.getByText('结果待确认')).toHaveCount(0);
 });
 
 test('an older page racing a delivery delta catches up without gaps or stale pending actions', async ({ page }) => {
@@ -478,5 +483,5 @@ test('an older page racing a delivery delta catches up without gaps or stale pen
   release();
   await expect(page.locator('.group-message')).toHaveCount(201);
   await expect(page.locator('#group-message-race-0')).toContainText('已取消');
-  await expect(page.locator('#group-message-race-0').getByRole('button', { name: '填入会话', exact: true })).toHaveCount(0);
+  await expect(page.locator('#group-message-race-0').getByRole('button', { name: '发送到会话', exact: true })).toHaveCount(0);
 });

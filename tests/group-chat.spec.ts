@@ -41,105 +41,53 @@ test('projects list their sessions on the board and open their timeline', async 
   await expect(page.getByText('你：我的记录').or(page.getByText('我的记录', { exact: true }))).toBeVisible();
 });
 
-test('@ member picker supports keyboard navigation, filtering and confirmation without sending', async ({ page }) => {
+test('the project page is a bot conversation: no recipient picker, no @ menu, Enter sends a note', async ({ page }) => {
   const { group } = await createGroup(page.request, '键盘群聊');
   await page.goto(`/#/groups/${group.id}`);
   const composer = page.getByLabel('项目消息');
-  const menu = page.getByRole('listbox', { name: '选择要 @ 的成员' });
-  await composer.fill('请@');
-  // Contacts outside the project are also offered (as forks); this test walks the members.
-  const options = menu.getByRole('option').filter({ hasNot: page.locator('.mention-fork') });
-  // A bare @ lists only the project's own sessions.
-  await expect(options).toHaveCount(3);
-  await expect(options.nth(0)).toHaveAttribute('aria-selected', 'true');
-  await composer.press('ArrowUp');
-  await expect(options.nth(2)).toHaveAttribute('aria-selected', 'true');
-  await composer.press('ArrowDown');
-  await expect(options.nth(0)).toHaveAttribute('aria-selected', 'true');
-  await composer.press('ArrowDown');
-  const selectedName = await options.nth(1).innerText();
-  await expect(options.nth(1)).toHaveAttribute('aria-selected', 'true');
+  await expect(composer).toHaveAttribute('placeholder', /对嘀哩/);
+  await expect(page.locator('.recipient-picker')).toHaveCount(0);
+  let submitted: { recipientIds: string[]; text: string; kind: string } | undefined;
+  await page.route(`**/api/groups/${group.id}/messages`, async route => {
+    if (route.request().method() === 'POST') submitted = route.request().postDataJSON();
+    await route.continue();
+  });
+  await composer.fill('请@实现');
+  // An @ is plain text now: there is no mention menu to open.
+  await expect(page.getByRole('listbox', { name: '选择要 @ 的成员' })).toHaveCount(0);
   await composer.press('Enter');
-  await expect(menu).toBeHidden();
-  await expect(composer).toHaveValue(`请@${selectedName.trim()} `);
-  await composer.press('Backspace');
-  await expect(composer).toHaveValue('请');
-  await expect(page.locator('.recipient-picker').getByRole('button', { name: selectedName.trim() })).toHaveAttribute('aria-pressed', 'false');
-  await composer.fill('请@');
-  await composer.press('ArrowDown');
-  await composer.press('Enter');
-  await expect(page.locator('.recipient-picker').getByRole('button', { name: selectedName.trim() })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.locator('.group-message.mine').filter({ hasText: '请' })).toHaveCount(0);
-  await composer.fill('请@验证');
-  await expect(menu.getByRole('option').first()).toHaveAttribute('aria-selected', 'true');
-  await composer.press('Escape');
-  await expect(menu).toBeHidden();
-  await expect(composer).toHaveValue('请@验证');
+  await expect.poll(() => submitted?.text).toBe('请@实现');
+  expect(submitted!.recipientIds).toEqual([]);
+  expect(submitted!.kind).toBe('note');
+  await expect(composer).toHaveValue('');
 });
 
-test('inline @ survives draft reload and deleting it restores default routing while preserving text', async ({ page }) => {
-  const { group, members } = await createGroup(page.request, '行内指派');
+test('the composer keeps its draft across reload and offers no member routing', async ({ page }) => {
+  const { group } = await createGroup(page.request, '草稿保留');
   await page.goto(`/#/groups/${group.id}`);
   const composer = page.getByLabel('项目消息');
-  const recipient = page.locator('.recipient-picker').getByRole('button', { name: members[0].title });
   await composer.fill('保留正文');
-  await recipient.click();
-  await expect(composer).toHaveValue(`@${members[0].title} 保留正文`);
   await page.reload();
-  await expect(composer).toHaveValue(`@${members[0].title} 保留正文`);
-  await expect(recipient).toHaveAttribute('aria-pressed', 'true');
-  await composer.focus();
-  await composer.press('Home');
-  await composer.press('Delete');
   await expect(composer).toHaveValue('保留正文');
-  await expect(recipient).toHaveAttribute('aria-pressed', 'false');
-  const sent = page.waitForRequest(request => request.method() === 'POST' && request.url().endsWith(`/groups/${group.id}/messages`));
-  await composer.press('End');
-  await composer.press('Enter');
-  // Without an @ the message is a note for the coordinator, not a task.
-  const body = (await sent).postDataJSON();
-  expect(body.recipientIds).toEqual([]);
-  expect(body.kind).toBe('note');
-  expect(body.text).toBe('保留正文');
+  await expect(page.locator('.recipient-picker')).toHaveCount(0);
 });
 
-test('only-one-member filter, @ mention, quote chips and split columns', async ({ page }) => {
+test('bot timeline, fullscreen, and split columns', async ({ page }) => {
   const { group, members } = await createGroup(page.request, '过滤群聊');
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto(`/#/groups/${group.id}`);
   await expect(page.getByText('方案成员的结论')).toBeVisible();
   await expect(page.getByText('我的记录', { exact: true })).toBeVisible();
 
-  await page.getByRole('button', { name: `只看 ${members[0].title}` }).click();
-  await expect(page.locator('.group-only-bar')).toContainText(members[0].title);
-  await expect(page.getByText('方案成员的结论')).toBeVisible();
-  await expect(page.getByText('我的记录', { exact: true })).toBeHidden();
-  await page.getByRole('button', { name: '查看全部' }).click();
-  await expect(page.getByText('我的记录', { exact: true })).toBeVisible();
-
   const composer = page.getByLabel('项目消息');
-  // No space is needed before "@".
-  await composer.fill('请@实现');
-  await page.getByRole('listbox', { name: '选择要 @ 的成员' }).getByRole('option', { name: /实现成员/ }).filter({ hasNot: page.locator('.mention-fork') }).click();
-  await expect(composer).toHaveValue(`请@${members[1].title} `);
-  await expect(page.locator('.recipient-picker').getByRole('button', { name: /实现成员/ })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByRole('button', { name: '发送', exact: true })).toBeVisible();
-  await page.locator('.group-message.kind-result').getByRole('button', { name: '引用' }).click();
-  await expect(page.locator('.composer-references')).toContainText('方案成员的结论');
-
-  // Enter sends; Shift+Enter is a newline.
-  await composer.fill('');
-  await expect(page.locator('.recipient-picker').getByRole('button', { name: /实现成员/ })).toHaveAttribute('aria-pressed', 'false');
   await composer.pressSequentially('第一行');
   await composer.press('Shift+Enter');
   await composer.pressSequentially('第二行');
   await expect(composer).toHaveValue('第一行\n第二行');
-  await page.locator('.recipient-picker').getByRole('button', { name: /实现成员/ }).click();
   await composer.fill('一条记录');
   await composer.press('Enter');
   await expect(page.getByText('一条记录', { exact: true })).toBeVisible();
   await expect(composer).toHaveValue('');
-  await expect(page.locator('.toast')).toHaveCount(0);
 
   await page.getByRole('button', { name: '全屏项目' }).click();
   await expect(page.locator('.group-chat.group-fullscreen')).toBeVisible();
@@ -148,7 +96,7 @@ test('only-one-member filter, @ mention, quote chips and split columns', async (
   await expect(page.locator('.group-fullscreen')).toHaveCount(0);
 
   await page.getByRole('button', { name: '一键分栏' }).click();
-  await expect(page.locator('.group-split-pane')).toHaveCount(3);
+  await expect(page.locator('.group-split-pane')).toHaveCount(members.length);
   await page.screenshot({ path: 'artifacts/group-split.png' });
   await page.getByRole('button', { name: '退出分栏' }).click();
   await expect(page.locator('.group-timeline')).toBeVisible();
@@ -275,31 +223,6 @@ test.describe('phone group chat', () => {
   });
 });
 
-test('confirmed inline @ is routing only and is excluded from submitted task text', async ({ page }) => {
-  const { group, members } = await createGroup(page.request, '正文去除指派');
-  await page.goto(`/#/groups/${group.id}`);
-  const composer = page.getByLabel('项目消息');
-  await composer.fill('检查接口');
-  await page.locator('.recipient-picker').getByRole('button', { name: members[0].title }).click();
-  await expect(composer).toHaveValue(`@${members[0].title} 检查接口`);
-  let submitted: Record<string, unknown> | undefined;
-  await page.route(`**/api/groups/${group.id}/messages`, async route => {
-    if (route.request().method() !== 'POST') return route.continue();
-    submitted = route.request().postDataJSON();
-    await route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'test interception' }) });
-  });
-  await composer.press('Enter');
-  await expect.poll(() => submitted).toBeTruthy();
-  expect(submitted!.text).toBe('检查接口');
-  expect(submitted!.recipientIds).toEqual([members[0].id]);
-  expect(submitted!.kind).toBe('task');
-  await composer.fill(`@${members[0].title} `);
-  submitted = undefined;
-  await composer.press('Enter');
-  await expect(page.getByRole('alert').filter({ hasText: '请输入任务正文' })).toBeVisible();
-  expect(submitted).toBeUndefined();
-});
-
 test('group composer pastes images, restores drafts, sends image-only messages and enforces group scope', async ({ page }) => {
   const { group } = await createGroup(page.request, '图片群聊');
   const other = await createGroup(page.request, '隔离图片群聊');
@@ -330,11 +253,11 @@ test('group composer pastes images, restores drafts, sends image-only messages a
   await expect(input).toHaveValue('');
 });
 
-test('member avatars open private chat; an unmentioned message is a note for 嘀哩, @ routes to one session', async ({ page }) => {
-  const { group, members } = await createGroup(page.request, '继续对话');
+test('every message is a note for 嘀哩; members still open private chats from the panel', async ({ page }) => {
+  const { group } = await createGroup(page.request, '继续对话');
   await page.goto(`/#/groups/${group.id}`);
   const composer = page.getByLabel('项目消息');
-  await expect(composer).toHaveAttribute('placeholder', /嘀哩/);
+  await expect(composer).toHaveAttribute('placeholder', /对嘀哩/);
   let submitted: { recipientIds: string[]; text: string; kind: string } | undefined;
   await page.route(`**/api/groups/${group.id}/messages`, async route => {
     if (route.request().method() === 'POST') submitted = route.request().postDataJSON();
@@ -343,17 +266,11 @@ test('member avatars open private chat; an unmentioned message is a note for 嘀
   await composer.fill('继续完成');
   await page.getByRole('button', { name: '发送', exact: true }).click();
   await expect.poll(() => submitted?.kind).toBe('note');
-  expect(submitted?.recipientIds).toEqual([]);
-  expect(submitted?.text).toBe('继续完成');
+  expect(submitted!.recipientIds).toEqual([]);
+  expect(submitted!.text).toBe('继续完成');
   await expect(composer).toHaveValue('');
-  await page.locator('.recipient-picker').getByRole('button', { name: members[1].title }).click();
-  await composer.fill(`@${members[1].title} 改由你处理`);
-  await page.getByRole('button', { name: '发送', exact: true }).click();
-  await expect.poll(() => submitted?.recipientIds).toEqual([members[1].id]);
-  expect(submitted?.kind).toBe('task');
-  expect(submitted?.text).toBe('改由你处理');
-  await page.getByRole('button', { name: `打开 ${members[0].title} 的私聊`, exact: true }).first().click();
-  await expect(composer).toBeHidden();
+  await page.getByRole('button', { name: '项目会话', exact: true }).click();
+  await page.getByRole('dialog', { name: '项目会话' }).getByRole('button', { name: '私聊', exact: true }).first().click();
   await expect(page.locator('.session-drawer')).toBeVisible();
 });
 

@@ -46,7 +46,6 @@ import { SessionChrome, SessionToolbarHost } from './SessionToolbar';
 import { useContactFilters, useContactSort } from './preferences';
 import { CONTACT_RENDER_STEP, attention, buildContacts, pending, visibleContacts, type ContactSort, type ListMode } from './contact-order';
 import { ArchivedProjects, TopicDialog, TopicList, type TopicDialogMode } from './TopicBoard';
-import { forkTitle } from './topics';
 import { relativeTime, shortPath } from './format';
 import { readLocalPreference, writeLocalPreference } from './ui';
 import ModalShell from './Modal';
@@ -199,7 +198,7 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
   const topicView = view === 'topics' || view.startsWith('topic:');
   const selected = state?.sessions.find((session) => session.id === selectedId) ?? null;
   const currentGroup = state?.groups.find((group) => group.id === groupId);
-  const { detail, error: groupError, loadOlder, loadingOlder, readSource } = useGroupHistory(groupId, currentGroup?.updatedAt, groupReload, state?.instanceId);
+  const { detail, error: groupError, loadOlder, loadingOlder } = useGroupHistory(groupId, currentGroup?.updatedAt, groupReload, state?.instanceId);
   const selectedGroup = state?.groups.find((group) => group.id === selected?.groupId);
   const selectedParent = state?.sessions.find((session) => session.id === selected?.parentId);
   // The desktop session is an in-flow workbench rather than a modal dialog, so
@@ -478,15 +477,6 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
     finally { operationRef.current = false; setBusy(null); }
   };
   const navigate = (next: View) => updateRoute({ view: next, selectedId: null });
-  /** @-mentioning a contact that is not in the topic forks it in. */
-  const inviteToTopic = async (topic: Group, source: Session): Promise<Session | null> => {
-    let joined: Session | null = null;
-    const ok = await run(`invite:${source.id}`, async () => {
-      joined = await api<Session>(`/sessions/${source.id}/fork`, { title: forkTitle(source.title, topic.title), groupId: topic.id, placement: 'directory', briefing: 'none' });
-      await refresh();
-    }, `已分叉「${source.title}」加入话题`);
-    return ok ? joined : null;
-  };
   openGroupRef.current = (id: string) => navigate(`topic:${id}`);
   const openSession = (session: Session, invoker?: HTMLElement, mode?: 'terminal' | 'chat') => {
     const source = invoker ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
@@ -734,9 +724,8 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
       {currentGroup ? <>
           {currentGroup && groupError && <div className="error-banner" role="alert"><span>项目动态加载失败：{groupError}</span><button className="text-button" onClick={() => setGroupReload((value) => value + 1)}>重试项目动态</button></div>}
           {currentGroup && !groupError && (!detail || detail.group.id !== currentGroup.id) && <div className="loading-state" role="status"><LoaderCircle size={20} className="spin" /><p>正在读取项目动态…</p></div>}
-          {currentGroup && detail && detail.group.id === currentGroup.id && <GroupChat coordinator={projectCoordinator(currentGroup.bot, state.coordinator ?? null)} candidates={sessions.filter(session => !session.archived && session.groupId !== currentGroup.id)} invite={(source) => inviteToTopic(currentGroup, source)} active={!selected && !modal} onShare={() => setModal({ type: 'shareLink', group: currentGroup })} key={currentGroup.id} group={currentGroup} detail={detail} loadOlder={loadOlder} loadingOlder={loadingOlder} readSource={readSource} resolveDelivery={(delivery, resolution) => void run(`resolve:${delivery.id}`, () => api(`/deliveries/${delivery.id}/resolve`, { attemptId: delivery.attempts?.at(-1)?.id, resolution }), '已记录核对结果')} members={sessions.filter((session) => session.groupId === groupId)} demo={state.demo} busy={busy}
+          {currentGroup && detail && detail.group.id === currentGroup.id && <GroupChat coordinator={projectCoordinator(currentGroup.bot, state.coordinator ?? null)} active={!selected && !modal} onShare={() => setModal({ type: 'shareLink', group: currentGroup })} key={currentGroup.id} group={currentGroup} detail={detail} loadOlder={loadOlder} loadingOlder={loadingOlder} resolveDelivery={(delivery, resolution) => void run(`resolve:${delivery.id}`, () => api(`/deliveries/${delivery.id}/resolve`, { attemptId: delivery.attempts?.at(-1)?.id, resolution }), '已记录核对结果')} members={sessions.filter((session) => session.groupId === groupId)} busy={busy}
             chatCapable={(member) => !state.demo && ['codex', 'claude', 'pi'].includes(member.backend) && !!state.backends.find((backend) => backend.id === member.backend)?.capabilities.graphicalChat}
-            confirmReplace={(message, draft, proceed) => setModal({ type: 'replaceDraft', draft, sourceName: message.senderName || '我', proceed })}
             post={async (body) => {
               let failures: { sessionId: string; error: string }[] = [];
               const ok = await run('message', async () => { const result = await api<GroupMessage & { deliveryErrors?: { sessionId: string; error: string }[] }>(`/groups/${currentGroup.id}/messages`, body); failures = result.deliveryErrors ?? []; });
@@ -750,6 +739,7 @@ export default function App({ auth = { kind: 'owner', remote: false, passwordSet
             editGroup={() => setModal({ type: 'topic', mode: { type: 'edit', topic: currentGroup } })}
             editWorkspacePermissions={() => setModal({ type: 'groupDirectories', group: currentGroup })}
             removeMember={(member) => { const where = '项目'; if (window.confirm(`将「${member.title}」移出${where}？会话和私聊记录会保留。`)) void run(`leave:${member.id}`, () => api(`/sessions/${member.id}`, { groupId: null }, 'PATCH'), `已移出${where}`); }}
+            archiveMember={(member) => { if (window.confirm(`将「${member.title}」移入垃圾桶？会话记录保留。`)) void run(`archive:${member.id}`, () => api(`/sessions/${member.id}`, { archived: true }, 'PATCH'), '已移入垃圾桶；可随时恢复'); }}
             markRead={markGroupRead} back={() => navigate('topics')} openWorkspace={(member) => preview.openExplorer(member)} notify={notify} />}
       </> : topicView ? <div className="conversation-welcome"><FolderKanban size={40} strokeWidth={1.5} /><h2>选择一个项目，或注册新项目</h2><p>一个目录就是一个项目。在项目里直接说需求，嘀哩会派给合适的会话或提议新建；也可以点开任何一个会话直接对话。</p><button className="button primary small-button" onClick={() => setModal({ type: 'topic', mode: { type: 'create' } })}><Plus size={14} />新建项目</button></div> : <div className="conversation-welcome"><BrandMark size={42} /><h2>选择一个会话，继续工作</h2><p>你的 Agent、上下文和工作目录，都在左侧。</p></div>}
     </section>}

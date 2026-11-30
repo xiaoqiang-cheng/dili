@@ -1,5 +1,15 @@
 # Dili 本地迭代记录
 
+## 2026-11-30：项目页改成 bot 单聊——嘀哩自己复述需求、派活或新建执行者
+
+- 项目页不再有 `@` 和收件人选择器：输入框只对嘀哩说话，提交 `kind: note` + 空收件人，沿用现有触发路径。收起“只发给”筛选、成员气泡与 quote / 转交入口；成员管理留在标题栏抽屉与右侧栏。
+- `coordinatorRules()` 改成固定工作顺序：先判断聊天还是需求 → 用一句话复述目标 → 从现有会话里选执行者（一个需求最多 2 个）→ 没有合适的就 `create_agent` 再 `dispatch_task` → 全部回复后汇总。参与者清单补上“上一句输入”和“最近回报”，让 bot 不必反复读记录。
+- 新工具 `create_agent` 直接复用 `createContact()` 的创建路径（校验已安装后端、标题、项目目录），单次最多 2 个，标 `createdBy: 'bot'`；执行卡里可一键移入垃圾桶（可撤销）。`propose_participant` 从 `TOOLS` 移除，`MAX_DISPATCH` 2→3、`MAX_STEPS` 6→8；旧数据的 `P-xxxx` 提议与 IM“同意 P-xxxx”仍可处理。
+- 冒烟（隔离端口 + 真实模型）发现：模型看到会话启动失败后会重派同一任务，留下重复执行卡。`dispatch_task` 现在每轮每个会话只接受一次，投递失败时返回“任务已创建（消息 id），保留待发送，不要重复派”，执行卡里可原地重试。
+- `client/project-timeline.ts`：任务消息 + 投递 + 回复折叠成一张执行卡；卡片状态 `queued / working / replied / failed / uncertain / cancelled`，单条投递状态单独显示；回复原文可展开，pending 可发送 / 取消，unknown 可核对，失败显示原文。
+- 三问：1）执行卡只依赖 `GroupMessage` / `Delivery`，无后端分支；`create_agent` 只校验适配器上报的已安装后端。2）派活结果以原生投递状态与回复为准，不把“已发送”当“已完成”；未确认的投递显示“结果待确认”并给核对入口；新建失败原样报错。3）bot 的每次动作都落成时间线消息（复述、任务、汇总），新建会话可撤销，草稿与图片仍按会话保存；没有伪造进度。
+- 验证：`npm run check` 通过；`server/coordinator.test.ts`、`client/project-timeline.test.ts` 全绿；`npm test` 540 通过 / 33 失败，失败均为本机缺 PTY（`forkpty(3) failed`）或 Pi 原生命令，与本次改动无关。浏览器用例已按新 UI 更新（去掉 @ / 收件人选择器，改为执行卡），本机未运行（Playwright 浏览器依赖未装）。
+
 ## 2026-11-29：v2 重构蓝图定稿，开 `redesign/projects` 分支
 
 - 与所有者讨论后定稿 `docs/agents/architecture-v2.md`：项目 → 工作树 → 会话一棵树取代会话列表 / 群聊 / 话题；两层不执行的 bot（机器级只路由、项目级协调）；MCP 作为唯一内部总线；diff 行批注回发；项目级分享。群聊与话题整体退役。

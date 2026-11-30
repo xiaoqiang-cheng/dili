@@ -10,11 +10,14 @@
 | `server/coordinator-context.ts` | 系统规则与话题快照（纯函数） |
 | `server/llm.ts` | OpenAI 兼容 chat completions 客户端（含工具调用、重试、超时） |
 | `server/agent-setup.ts` `managedApi()` | 复用设置页给 dsh（优先）或 Pi 配置的 API 地址与 Key |
-| `client/GroupChat.tsx` | 嘀哩消息、“正在思考”、提议卡片的展示 |
+| `client/GroupChat.tsx` | 嘀哩消息、“正在思考”、执行卡（派活、回复原文、核对 / 撤销）的展示 |
+| `client/project-timeline.ts` | 项目时间线的纯逻辑：哪些消息留在对话、哪些折叠进执行卡、卡片状态 |
 
 ## 行为
 
-- 项目里一条**不 @ 任何人**的消息（`kind: note`，无收件人，来自所有者）触发项目 bot；@ 会话的消息只发给会话，嘀哩不介入。
+- 项目页只有用户和项目 bot 两个角色：所有输入都是 `kind: note`、无收件人，触发项目 bot。用户不再 @ 会话，也没有收件人选择器；
+- bot 自己判断这是聊天还是需求：聊天直接回答；需求先复述目标，再从现有会话里选执行者，或 `create_agent` 新建一个，然后 `dispatch_task`。派活会立即投递，执行卡留在时间线里；
+- 执行者落定的回复不再作为独立气泡出现，而是折叠进对应执行卡（`client/project-timeline.ts`）；bot 在全部回复到齐后写一条汇总。
 - 每次运行都是无状态的：系统规则 + 话题快照（标题、原帖、参与者状态、最近 20 条消息，每条截断 500 字）+ 本次触发。**话题本身就是记忆**；更早或更长的内容用 `[#n]`（消息 rowid）引用，按需用工具展开。
 - 运行期间到达的触发会合并到下一次运行（批处理），不会一条消息一次调用。
 - 嘀哩的回答是 `kind: reply`、`agent: 'coordinator'`、`senderId: null` 的消息。思考中的占位消息（`pending`）不计未读、不更新预览；落定时才计一次未读。
@@ -28,10 +31,11 @@
 
 ## 工具（只有这些）
 
-`read_messages`、`read_message`、`read_participant_history`、`list_topics`、`list_contacts`、`dispatch_task`、`propose_participant`。没有命令行、文件或网络工具；这是安全边界，**不要给它加执行能力**，否则就是在重写一个编码 Agent。
+`read_messages`、`read_message`、`read_participant_history`、`list_topics`、`list_contacts`、`dispatch_task`、`create_agent`。没有命令行、文件或网络工具；这是安全边界，**不要给它加执行能力**，否则就是在重写一个编码 Agent。
 
-- `dispatch_task`：只能派给当前话题的参与者，单次运行最多 2 次；生成 `agent: 'coordinator'` 的任务并立即投递（复用 `deliverNow`）。任务带 `awaitSummary`，全部收件人都有落定的回复后，`repliesChanged()` 触发一次“请汇总”事件。
-- `propose_participant`：只生成提议（`proposal`，`P-xxxx`），由用户在话题里点“同意”，或在 IM 里回复“同意 P-xxxx”。批准走 `decideProposal()`，内部复用 `forkContact()` / `createContact()`，并给新成员发一条补课消息。模型不能自己批准。
+- `dispatch_task`：只能派给当前项目的会话，单次运行最多 3 次；生成 `agent: 'coordinator'` 的任务并立即投递（复用 `deliverNow`）。任务带 `awaitSummary`，全部收件人都有落定的回复后，`repliesChanged()` 触发一次“请汇总”事件。
+- `create_agent`：单次运行最多新建 2 个会话；校验后端已安装，标题必填，工作目录默认项目目录（其次第一个会话的目录，最后 `defaultCwd`）。创建走 `createContact()` 的同一路径，并标 `createdBy: 'bot'`；模型拿到 `session_id` 后再派活。
+- 旧数据里的 `propose_participant` 提议仍保留：`decideProposal()` 和 IM 的“同意 P-xxxx”不变，但 `TOOLS` 不再提供该工具，新运行不会产生 `P-xxxx`。
 
 ## 模型与配置
 

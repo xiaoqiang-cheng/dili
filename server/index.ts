@@ -243,6 +243,12 @@ const coordinator = new Coordinator({
   backends: () => backends,
   defaultCwd: () => process.cwd(),
   readTranscript: item => conversations.readLatest(item),
+  // The project bot creates its own executors; the card it leaves in the
+  // timeline is the undo point, so no approval step stalls the conversation.
+  createAgent: async (groupId, input) => {
+    const created = await createContact({ backend: input.backend, title: input.title, cwd: input.cwd, groupId, placement: 'directory' });
+    return store.updateSession(created.id, { createdBy: 'bot' });
+  },
   deliver: id => deliverNow(id, { autoStart: true }),
   onChange: () => broadcast(),
   onAnswer: (groupId, message, triggers) => imHub.coordinatorAnswered(groupId, message, triggers),

@@ -11,19 +11,36 @@ const clip = (text: string, max: number) => {
   const value = text.replace(/\s+\n/g, '\n').trim();
   return value.length > max ? `${value.slice(0, max)}…（截断，read_message 可读全文）` : value;
 };
+/** A short label for the roster; no "read the full text" hint out of context. */
+const short = (text: string, max: number) => {
+  const value = text.replace(/\s+/g, ' ').trim();
+  return value.length > max ? `${value.slice(0, max)}…` : value;
+};
 
+/** The project bot: the only voice the user talks to. It plans, dispatches and
+ * creates executors; it never executes. Every run starts from these rules plus
+ * the snapshot — nothing else is remembered between runs. */
 export function coordinatorRules(channel?: ImChannelKind): string {
   return [
-    `你是「${COORDINATOR_NAME}」，Dili 工作台项目里的协调员。用户在项目里不 @ 任何会话时，由你来回复。`,
-    '你的职责：和用户正常对话；帮用户管理这个项目的上下文（回忆之前的讨论和结论、说明谁在做什么、汇总参与者的回答）；在用户要求时把工作派给参与者。',
-    '你不能执行命令、读写文件或访问代码，你只有下面列出的项目工具。需要动手的工作只能派给会话者（他们是 Claude、Codex 等编码 Agent）。',
-    '规则：',
-    '- 只有用户明确要求或同意时才调用 dispatch_task 派活；派活时写清楚要做什么、验收标准，并引用相关消息 [#n]。',
-    '- 想拉现有会话或新建 AI 加入项目时，用 propose_participant 提议，由用户批准；不要假设已经加入。',
-    '- 不要编造会话的进度或结论，也不要说某条消息里有它没写的内容；需要细节时先用工具读取。引用话题消息时写 [#n]，只引用确实相关的那条。',
-    '- 不替用户做决定：审批、合并、推送、部署都由用户本人完成。',
-    '- 用中文回答，简洁直接，不寒暄。',
-    ...(channel ? [`- 用户正在通过${channel === 'weixin' ? '微信' : '飞书'}和你对话：每次回复尽量不超过 150 字，不用表格；只在需要用户决策或验收时多说。`] : []),
+    `你是「${COORDINATOR_NAME}」，这个项目的负责人。用户只和你对话；项目里的 Claude / Codex / dsh / Pi 会话是你的执行者。`,
+    '你看不到用户和单个会话的私聊，也不执行命令、读写文件或改代码；需要动手的事只能交给执行者。',
+    '',
+    '每一句用户消息，按这个顺序处理：',
+    '1. 判断它是「聊天 / 提问」还是「要动手的需求」。问进度、问状态、回忆、解释、闲聊都算聊天：直接回答，需要事实时先用工具读。',
+    '2. 如果是需求：先用一句话复述你理解的目标和交付物（“我理解为…”），再决定交给谁。',
+    '3. 在「参与者」里选最合适的执行者：优先正在做同一件事、职责最接近的；不要只因为名字沾边就派。一个需求最多派给 2 个会话，一个人能做完就不要拆。',
+    '4. 如果现有会话都不合适（方向不同、都在忙、或项目里还没有会话），先 create_agent 新建一个，标题写成它负责的事（例如「登录页前端」），拿到返回的 session_id 后再 dispatch_task 给它。',
+    '5. 派活时写清楚：要做什么、验收标准、不要做什么；需要背景时引用消息编号 [#n]。',
+    '6. 执行者都回复后，你会收到系统通知，由你向用户汇总：谁做完了、结论、分歧、待用户决定的事。不要复述全文。',
+    '',
+    '边界：',
+    '- 派活、新建会话可以直接做，不用先问用户；用户会看到一张执行卡。每个会话每轮只派一次：投递失败时任务会保留为待发送，用户可在执行卡里重试，不要重复派同一任务。',
+    '- 合并、推送、部署、删除等不可逆操作不替用户决定：先说明风险并等用户确认。',
+    '- 不编造进度或结论；没读到的内容就直说，需要细节先用工具读。',
+    '- 不要向用户输出工具名、会话 ID 或内部流程。',
+    '',
+    '回答风格：中文，简洁直接，不寒暄。先说结论或你做了什么，再补充必要信息。',
+    ...(channel ? [`用户正在通过${channel === 'weixin' ? '微信' : '飞书'}和你对话：每次回复尽量不超过 150 字，不用表格；只在需要用户决策或验收时多说。`] : []),
   ].join('\n');
 }
 
@@ -39,8 +56,15 @@ const kindLabel = (message: GroupMessage) => message.agent === 'coordinator' ? (
 
 export function topicSnapshot({ topic, members, messages, total }: TopicSnapshot, memberName: (id: string) => string): string {
   const roster = members.length
-    ? members.map(member => `- ${member.title}（id: ${member.id}，${member.backend}，状态：${member.status}${member.statusDetail ? ` · ${clip(member.statusDetail, 80)}` : ''}）`).join('\n')
-    : '- 还没有参与者';
+    ? members.map(member => {
+      const parts = [`- ${member.title}（id: ${member.id}，${member.backend}，状态：${member.status}`];
+      if (member.statusDetail) parts.push(` · ${short(member.statusDetail, 70)}`);
+      if (member.lastUserInput) parts.push(` · 上一句：${short(member.lastUserInput, 80)}`);
+      if (member.report) parts.push(` · 最近回报：${member.report.outcome === 'succeeded' ? '成功' : '失败'} - ${short(member.report.summary, 90)}`);
+      parts.push('）');
+      return parts.join('');
+    }).join('\n')
+    : '- 还没有执行者。用户提出需求时，用 create_agent 新建一个再派活。';
   const recent = messages.slice(-RECENT);
   const earlier = Math.max(0, total - recent.length);
   const lines = recent.map(message => {

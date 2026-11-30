@@ -89,6 +89,8 @@ export interface Session {
   /** The agent's own structured account of how its last task ended (dili_report_done). */
   report?: SessionReport;
   origin: 'created' | 'imported' | 'forked' | 'handoff';
+  /** Created by the project bot while planning; the timeline offers undo. */
+  createdBy?: 'bot';
 }
 
 /** Reported by the agent through Dili's MCP tool; never inferred from output. */
