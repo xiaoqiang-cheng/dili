@@ -4,6 +4,10 @@ import type { Session } from '../shared/types';
  * One vocabulary for a session's state across cards, the project tree, the
  * drawer and worktree rows (Orca's state indicators): working, needs-you,
  * done, failed, idle, unknown. "Needs you" always sorts first.
+ *
+ * waiting_input is the normal idle state after a turn, not a block: explicit
+ * decisions arrive as waiting_approval (or a native question prompt), so this
+ * state stays green like any other idle session.
  */
 export type Glyph = 'working' | 'needs-you' | 'done' | 'failed' | 'idle' | 'unknown';
 
@@ -27,8 +31,9 @@ export function glyphTone(glyph: Glyph): GlyphTone {
 export function sessionGlyph(session: Pick<Session, 'status' | 'running' | 'report'>): Glyph {
   switch (session.status) {
     case 'running': return 'working';
-    case 'waiting_input': case 'waiting_approval': return 'needs-you';
+    case 'waiting_approval': return 'needs-you';
     case 'error': return 'failed';
+    case 'waiting_input': return 'idle';
     case 'unknown': return 'unknown';
     default: return session.report?.outcome === 'succeeded' && !session.running ? 'done' : session.report?.outcome === 'failed' && !session.running ? 'failed' : 'idle';
   }

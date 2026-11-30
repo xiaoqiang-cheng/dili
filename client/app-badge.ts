@@ -1,6 +1,6 @@
 import type { AppState, Session } from '../shared/types';
 
-const waiting = (session: Session) => (session.status === 'waiting_input' || session.status === 'waiting_approval' || session.status === 'error') && session.unread > 0;
+const waiting = (session: Session) => (session.status === 'waiting_approval' || session.status === 'error') && session.unread > 0;
 
 /** What needs the user: personal contacts' reminders, group replies, and group
  * members blocked on approval or an error. A member's finished turn already shows

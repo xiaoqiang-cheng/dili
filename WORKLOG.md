@@ -4,7 +4,8 @@
 
 - `sessionGlyph()` 的六种字形不变，新增 `glyphTone()`：空闲 / 完成同 `ok` 绿，失败 / 异常同 `bad` 红，需要你 `wait` 黄，未知 `unknown`，工作 `working` 转圈。CSS 只保留 `--status-ok / bad / wait / unknown` 四个语义常量与一个动画态；卡片、项目树、工作树行、帮助页一致。卡片对空闲 / 完成也显示徽标文字（空闲 / 已完成），同色靠文字区分。
 - 项目对话里用户消息改成右侧气泡（头像在右、右对齐、`accent-soft` 底色），嘀哩回复、执行卡、系统通知仍在左侧；长文本、代码、图片有换行与最大宽度，不横向溢出。
-- 三问：1）只是呈现层映射，不引入后端字段。2）色调只取决于已有的 `status + statusSource + report`，四个后端一致；不把无法确认的投递 / 状态画成完成。3）同色不代表同义：徽标文字仍写空闲 / 已完成，失败仍标红，未知仍是虚线。
+- 等待输入并入空闲（2026-11-30 所有者确认）：`waiting_input` 映射为 `idle` 绿点，同时退出 `attention()` / 红点 / 系统通知与“待处理”计数；黄点只留给 `waiting_approval`。这样 Claude/Codex 一轮结束后的正常“等待输入”不再被当成需要你处理；真正的问题仍由原生问题提示（`nativeQuestionPending`）在会话里显示。
+- 三问：1）只是呈现层映射，不引入后端字段。2）色调只取决于已有的 `status + statusSource + report`，四个后端一致；不把无法确认的投递 / 状态画成完成。3）同色不代表同义：徽标文字仍写空闲 / 已完成，失败仍标红，未知仍是虚线；等待输入与空闲同色但文案不同。
 - 验证：`npx tsc --noEmit` 通过；`client/session-state.test.ts`、`client/project-timeline.test.ts` 通过；隔离演示实例跑 `tests/project-tones.spec.ts` 通过（含右侧气泡几何 / 无横向溢出、四色断言），`tests/topics.spec.ts` 4 项通过；截图 `artifacts/project-bot-user-right.png`、`artifacts/status-tones.png`。本机 PTY 不可用，`tests/web-recovery.spec.ts` 中依赖真实启动的用例仍环境性失败。
 
 ## 2026-11-30：项目页改成 bot 单聊——嘀哩自己复述需求、派活或新建执行者

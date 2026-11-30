@@ -547,9 +547,9 @@ test('execution filters distinguish an attached idle process from an active task
       { ...seed, id: 'idle-connected', title: '已连接但空闲', groupId: null, archived: false, pinned: false, running: true, status: 'idle', unread: 0 },
       { ...seed, id: 'active-task', title: '真正执行任务', groupId: null, archived: false, pinned: false, running: true, status: 'running', unread: 0 },
       { ...seed, id: 'unread-contact', title: '保留未读提醒', groupId: null, archived: false, pinned: false, running: false, status: 'idle', unread: 2 },
-      { ...seed, id: 'read-waiting', title: '已读等待输入', groupId: null, archived: false, pinned: false, running: false, status: 'waiting_input', unread: 0 },
+      { ...seed, id: 'read-waiting', title: '已读等待输入', groupId: null, archived: false, pinned: false, running: false, status: 'waiting_approval', unread: 0 },
       { ...seed, id: 'red-error', title: '红点异常', groupId: null, archived: false, pinned: false, running: false, status: 'error', unread: 1 },
-      { ...seed, id: 'red-waiting', title: '红点等待输入', groupId: null, archived: false, pinned: false, running: true, status: 'waiting_input', unread: 1 },
+      { ...seed, id: 'red-waiting', title: '红点等待输入', groupId: null, archived: false, pinned: false, running: true, status: 'waiting_approval', unread: 1 },
       { ...seed, id: 'read-error', title: '已读异常', groupId: null, archived: false, pinned: false, running: false, status: 'error', unread: 0 },
       { ...seed, id: 'pinned-idle', title: '置顶空闲', groupId: null, archived: false, pinned: true, running: false, status: 'idle', unread: 0 },
     ];
@@ -651,7 +651,7 @@ test('the "需要你处理" badge counts unread reminders, matching the red badg
   await mockWorkspace(page, state => {
     const seed = state.sessions[0];
     state.sessions = [
-      { ...seed, id: 'seen-waiting', title: '已看过但仍在等待', groupId: null, archived: false, pinned: false, running: true, status: 'waiting_input', unread: 0, lastActivity: '2026-01-04T00:00:00Z' },
+      { ...seed, id: 'seen-waiting', title: '已看过但仍在等待', groupId: null, archived: false, pinned: false, running: true, status: 'waiting_approval', unread: 0, lastActivity: '2026-01-04T00:00:00Z' },
       { ...seed, id: 'stale-running', title: '曾提醒但已在运行', groupId: null, archived: false, pinned: true, running: true, status: 'running', unread: 1, lastActivity: '2026-01-01T00:00:00Z' },
       { ...seed, id: 'unseen-waiting', title: '等待且未读', groupId: null, archived: false, pinned: false, running: true, status: 'waiting_approval', unread: 2, lastActivity: '2026-01-02T00:00:00Z' },
       { ...seed, id: 'archived-unseen', title: '垃圾桶中的未读', groupId: null, archived: true, pinned: false, running: false, status: 'error', unread: 1, lastActivity: '2026-01-03T00:00:00Z' },
@@ -683,7 +683,7 @@ test('opening a blocked session clears its red badge from the read response alon
   let target!: AppState['sessions'][number];
   await mockWorkspace(page, state => {
     target = state.sessions.find(session => session.title === '梳理登录流程')!;
-    Object.assign(target, { status: 'waiting_input', unread: 1, archived: false, groupId: null });
+    Object.assign(target, { status: 'waiting_approval', unread: 1, archived: false, groupId: null });
     state.sessions = [target]; state.groups = [];
   });
   await page.goto('/#/contacts');
@@ -707,7 +707,7 @@ test('unread favicon works without system badging and restores after reading', a
   let unread = true;
   await mockWorkspace(page, state => {
     const seed = state.sessions[0];
-    state.sessions = [{ ...seed, id: 'favicon-unread', title: '图标通知', groupId: null, archived: false, status: 'waiting_input', unread: 100 }];
+    state.sessions = [{ ...seed, id: 'favicon-unread', title: '图标通知', groupId: null, archived: false, status: 'waiting_approval', unread: 100 }];
     state.groups = [];
   });
   await page.goto('/');

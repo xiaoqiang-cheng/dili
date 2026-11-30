@@ -256,7 +256,7 @@ test('repeated state snapshots and reconnection do not repeat the same attention
   await page.goto('/');
   await expect(page.getByRole('button', { name: `进入 ${session.title} 的会话`, exact: true })).toBeVisible();
   const target = state.sessions.find(item => item.id === session.id)!;
-  target.status = 'waiting_input'; target.statusDetail = '等待继续说明'; target.unread += 1;
+  target.status = 'waiting_approval'; target.statusDetail = '等待继续说明'; target.unread += 1;
   for (let index = 0; index < 4; index++) {
     await page.evaluate(snapshot => {
       (window as unknown as { recoverySource: EventSource }).recoverySource.dispatchEvent(new MessageEvent('state', { data: JSON.stringify(snapshot) }));
@@ -271,7 +271,7 @@ test('repeated state snapshots and reconnection do not repeat the same attention
   expect(await page.evaluate(() => (window as unknown as { testNotifications: unknown[] }).testNotifications.length)).toBe(1);
   target.status = 'unknown';
   await page.evaluate(snapshot => (window as unknown as { recoverySource: EventSource }).recoverySource.dispatchEvent(new MessageEvent('state', { data: JSON.stringify(snapshot) })), state);
-  target.status = 'waiting_input';
+  target.status = 'waiting_approval';
   await page.evaluate(snapshot => (window as unknown as { recoverySource: EventSource }).recoverySource.dispatchEvent(new MessageEvent('state', { data: JSON.stringify(snapshot) })), state);
   expect(await page.evaluate(() => (window as unknown as { testNotifications: unknown[] }).testNotifications.length)).toBe(1);
   target.unread += 1;
@@ -305,7 +305,7 @@ test('a background tab refreshes on return and keeps new in-app attention visibl
   await page.goto(`/#/contacts?session=${session.id}`);
   await expect(page.getByRole('dialog', { name: `${session.title} 的私聊` })).toBeVisible();
   const target = state.sessions.find(item => item.id === session.id)!;
-  target.status = 'waiting_input'; target.statusSource = 'native'; target.statusDetail = '后台任务已完成，等待你验收'; target.unread = 1;
+  target.status = 'waiting_approval'; target.statusSource = 'native'; target.statusDetail = '后台任务已完成，等待你验收'; target.unread = 1;
   await page.evaluate(snapshot => {
     (window as unknown as { recoveryVisibility: DocumentVisibilityState }).recoveryVisibility = 'hidden';
     document.dispatchEvent(new Event('visibilitychange'));
@@ -330,7 +330,7 @@ test('a background tab refreshes on return and keeps new in-app attention visibl
   await expect(page.getByRole('dialog').locator('.session-status-detail')).toContainText('恢复前台后已同步到最新结果');
   await expect.poll(() => reads).toBeGreaterThan(0);
   await page.screenshot({ path: 'artifacts/session-unread.png', fullPage: true });
-  await expect(page.getByRole('dialog').locator('.drawer-title .status-badge')).toHaveText('等待输入');
+  await expect(page.getByRole('dialog').locator('.drawer-title .status-badge')).toHaveText('等待审批');
 });
 
 test('an unavailable initial service disables creation and gives a recoverable connection error', async ({ page }) => {
@@ -362,7 +362,7 @@ test('late snapshots cannot undo live attention, and a restarted service adopts 
   await deliver(initial);
   const card = page.getByRole('article').filter({ has: page.getByRole('heading', { name: session.title }) });
   await expect(card).toBeVisible();
-  const latest: AppState = { ...initial, revision: 11, sessions: initial.sessions.map(item => item.id === session.id ? { ...item, status: 'waiting_input', statusDetail: '最新结果等你验收', unread: 1 } : item) };
+  const latest: AppState = { ...initial, revision: 11, sessions: initial.sessions.map(item => item.id === session.id ? { ...item, status: 'waiting_approval', statusDetail: '最新结果等你验收', unread: 1 } : item) };
   await deliver(latest);
   await expect(card).toContainText('最新结果等你验收');
   // Opening the live stream no longer refetches the whole state; trigger the

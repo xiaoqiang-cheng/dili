@@ -171,7 +171,7 @@ Dili 自带 MCP 服务 `POST /mcp`（Streamable HTTP, JSON-RPC），工具按作
 ## 6. 适配层：从 Orca / T3 借的做法
 
 1. **能力是观察来的，不是假设的。** 每个适配器上报版本化能力（`BackendInfo.capabilities` 扩成分组：sessions / fork / steering / toolCalling / mcp / approvals / statusReporting），按已安装 CLI 的版本探测；Orca 的 `acp-fork-support` 把结论和版本绑定，升级后旧结论失效，照做。能力为 false 的功能在界面**灰显并给原因**，不是隐藏。
-2. **统一状态词汇**：`starting / ready / running / waiting / stopped / error`（T3 `ProviderAdapterV2SessionStatus`），映射到 Dili 现有 `status + statusSource`；界面字形固定：转圈=工作中、黄点=需要你、绿点=空闲或已完成（靠徽标文字区分）、红点=失败或异常（Orca）。“需要你”永远排最前。
+2. **统一状态词汇**：`starting / ready / running / waiting / stopped / error`（T3 `ProviderAdapterV2SessionStatus`），映射到 Dili 现有 `status + statusSource`；界面字形固定：转圈=工作中、黄点=等待审批（需要你决定）、绿点=空闲 / 等待输入 / 已完成（靠徽标文字区分）、红点=失败或异常（Orca）。等待输入就是空闲，不再算“需要你”；“需要你”永远排最前。
 3. **状态来源双保险**：hook（按次注入）+ 终端 OSC 标题，两者都没有时标“估测”。不写全局 hook；如用户同意写全局（为了感知 Dili 外启动的会话），hook 必须先判 Dili 是否在跑，否则立即退出。
 4. **可编辑的启动参数**：设置里每个后端显示 Dili 实际使用的启动参数，允许覆盖、可重置（Orca Settings → Agents）。
 5. **重启芯片**：会话进程退出后，卡片上一键以同目录、同身份重启。
@@ -199,7 +199,7 @@ Dili 自带 MCP 服务 `POST /mcp`（Streamable HTTP, JSON-RPC），工具按作
 | # | 项 | 来源 | 状态 |
 | --- | --- | --- | --- |
 | 1 | 工具调用折叠与步骤分组 | T3 activity log | 已做 |
-| 2 | 统一状态字形：转圈=工作中、黄=需要你、绿=空闲/完成、红=失败/异常，四色收敛成常量；卡片、项目树、工作树行一致；“需要你”永远排最前 | Orca | 已做 2026-11-30（`client/session-state.ts` 的 `glyphTone()`）；预览标签页不显示状态 |
+| 2 | 统一状态字形：转圈=工作中、黄=等待审批、绿=空闲/等待输入/完成、红=失败/异常，四色收敛成常量；卡片、项目树、工作树行一致；“需要你”永远排最前 | Orca | 已做 2026-11-30（`client/session-state.ts` 的 `glyphTone()`）；预览标签页不显示状态 |
 | 3 | 退出后的“重新启动”芯片：同目录、同原生身份一键重启；失败原因就地显示 | Orca restart | 已做 2026-11-30（卡片上） |
 | 4 | 能力灰显给原因：Fork / 图形对话 / 图片 / Auto / MCP 按适配器上报能力灰显并说明，不隐藏 | Orca capability probe | 已做 2026-11-30（`client/capability.ts`）；能力分组与版本绑定（§6.1）待做 |
 | 5 | 反馈时长分级与宽度预留；后退路径安静 | Orca UX rules | 排期，写成 `docs/agents/ui-rules.md` |

@@ -108,7 +108,7 @@ test('reading a group clears reply and member badges through HTTP even while the
   const current = state.groups.find(item => item.id === group.id)!;
   current.unread = 2;
   const member = state.sessions.find(item => item.id === members[0].id)!;
-  member.status = 'waiting_input'; member.unread = 2;
+  member.status = 'waiting_approval'; member.unread = 2;
   await page.addInitScript(() => {
     const visibility = { value: 'hidden' };
     Object.assign(window, { testGroupVisibility: visibility });
