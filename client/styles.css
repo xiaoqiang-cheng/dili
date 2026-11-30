@@ -17,6 +17,12 @@
   --green: #34c759;
   --amber: #ff9500;
   --red: #ff3b30;
+  /* Four semantic status tones (idle/done, failed/error, needs-you, unknown) plus
+     the animated working state. Cards, the project tree and worktree rows share them. */
+  --status-ok: var(--green);
+  --status-bad: var(--red);
+  --status-wait: #b8860b;
+  --status-unknown: var(--faint);
   --bubble: #e9e9eb;
   --radius: 14px;
   --shadow: 0 1px 2px #0000000d, 0 4px 14px #0000000a;
@@ -233,14 +239,14 @@ select { height: 34px; padding: 0 28px 0 10px; border: 1px solid var(--line-stro
 .backend-avatar.purple { background: linear-gradient(180deg, #b69aff, #7c4dff); color: #fff; }
 .status-badge { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .status-badge>i { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
-/* One glyph vocabulary (Orca): spinner = working, amber = needs you, green = done, red = failed, grey = idle, dashed = unknown. */
-.status-badge.glyph-working { color: var(--accent); } .status-badge.glyph-working>i { width: 9px; height: 9px; background: transparent; border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent); border-top-color: var(--accent); animation: glyph-spin .9s linear infinite; }
-.status-badge.glyph-needs-you { color: var(--warning-text, #c77700); } .status-badge.glyph-needs-you>i { background: var(--warning-text, #c77700); box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning-text, #c77700) 20%, transparent); }
-.status-badge.glyph-done { color: var(--success-text, #2f9e5b); } .status-badge.glyph-done>i { background: var(--success-text, #2f9e5b); }
-.status-badge.glyph-failed { color: var(--red); } .status-badge.glyph-failed>i { background: var(--red); }
-.status-badge.glyph-unknown>i { background: transparent; border: 1px dashed var(--faint); }
+/* One glyph vocabulary (Orca): spinner = working, yellow = needs you, green = idle/done, red = failed/error, dashed = unknown. */
+.status-badge.glyph-tone-working { color: var(--accent); } .status-badge.glyph-tone-working>i { width: 9px; height: 9px; background: transparent; border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent); border-top-color: var(--accent); animation: glyph-spin .9s linear infinite; }
+.status-badge.glyph-tone-wait { color: var(--status-wait); } .status-badge.glyph-tone-wait>i { background: var(--status-wait); box-shadow: 0 0 0 3px color-mix(in srgb, var(--status-wait) 20%, transparent); }
+.status-badge.glyph-tone-ok { color: var(--status-ok); } .status-badge.glyph-tone-ok>i { background: var(--status-ok); }
+.status-badge.glyph-tone-bad { color: var(--status-bad); } .status-badge.glyph-tone-bad>i { background: var(--status-bad); }
+.status-badge.glyph-tone-unknown>i { background: transparent; border: 1px dashed var(--status-unknown); }
 @keyframes glyph-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .status-badge.glyph-working>i { animation: none; border-top-color: var(--accent); } }
+@media (prefers-reduced-motion: reduce) { .status-badge.glyph-tone-working>i { animation: none; border-top-color: var(--accent); } }
 /* Restart chip on a stopped or failed card. */
 .card-restart { position: absolute; left: 56px; bottom: 7px; display: inline-flex; align-items: center; gap: 8px; max-width: calc(100% - 120px); }
 .card-restart.beside-state { left: auto; right: 72px; }

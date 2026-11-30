@@ -28,7 +28,7 @@ import ActivityView from './ActivityView';
 import { Splitter } from './WorkspaceExplorer';
 import PreviewWorkspace from './PreviewWorkspace';
 import { ReviewContext, type ReviewHost } from './ReviewContext';
-import { restartable, sessionGlyph } from './session-state';
+import { glyphTone, restartable, sessionGlyph } from './session-state';
 import { availability } from './capability';
 import { usePreviewWorkspace } from './usePreviewWorkspace';
 import ShellTerminalDock from './ShellTerminalDock';
@@ -79,7 +79,10 @@ export function BackendAvatar({ backend, small = false }: { backend: Backend; sm
   return <span className={`backend-avatar ${BACKEND[backend].color} ${small ? 'small' : ''}`} aria-label={BACKEND[backend].name}><BackendLogo backend={backend} /></span>;
 }
 export function StatusBadge({ session }: { session: Session }) {
-  return <span className={`status-badge ${STATUS[session.status].className} glyph-${sessionGlyph(session)}`} title={`${session.statusDetail || STATUS[session.status].label} · ${session.statusSource === 'native' ? '来自后端' : session.statusSource === 'terminal' ? '根据终端输出推测' : session.statusSource === 'manual' ? '手动设置' : '进程状态'}`}><i />{STATUS[session.status].label}{session.statusSource === 'terminal' && <span className="estimated">估测</span>}</span>;
+  const glyph = sessionGlyph(session);
+  // Idle and done share the green tone and differ only by this label.
+  const label = glyph === 'done' ? t('glyph.done') : STATUS[session.status].label;
+  return <span className={`status-badge ${STATUS[session.status].className} glyph-${glyph} glyph-tone-${glyphTone(glyph)}`} title={`${session.statusDetail || label} · ${session.statusSource === 'native' ? '来自后端' : session.statusSource === 'terminal' ? '根据终端输出推测' : session.statusSource === 'manual' ? '手动设置' : '进程状态'}`}><i />{label}{session.statusSource === 'terminal' && <span className="estimated">估测</span>}</span>;
 }
 function HelpDialog({ close }: { close: () => void }) {
   return <ModalShell title="使用说明与快捷键" subtitle="在卡片上看状态，进入原生会话继续工作。" close={close}>
@@ -88,8 +91,8 @@ function HelpDialog({ close }: { close: () => void }) {
       <dl className="shortcut-list"><div><dt>定位当前页面搜索</dt><dd><kbd>Ctrl / ⌘</kbd> + <kbd>K</kbd></dd></div><div><dt>打开这份说明</dt><dd><kbd>?</kbd></dd></div><div><dt>关闭当前面板</dt><dd><kbd>Esc</kbd></dd></div><div><dt>发布项目消息</dt><dd><kbd>Ctrl / ⌘</kbd> + <kbd>Enter</kbd></dd></div></dl>
       <p>搜索和帮助快捷键只在非输入区域生效。终端内的快捷键和 Esc 交给原生 Agent；项目输入框内可用发布快捷键。</p>
       <h3>如何理解状态</h3>
-      <p>统一字形：转圈 = 工作中，琥珀点 = 需要你（等待输入 / 审批），绿点 = 已完成回报，红点 = 失败，灰点 = 空闲，虚线圈 = 未知。卡片、项目树、工作树行和会话标题都用这一套。</p>
-      <ul className="status-guide"><li><span className="status-badge running glyph-working">运行中</span><span>后端正在执行任务。</span></li><li><span className="status-badge waiting glyph-needs-you">等待输入 / 审批</span><span>需要你进入会话回复或决定。</span></li><li><span className="status-badge idle glyph-idle">空闲 / 已停止</span><span>当前没有执行任务；不代表工作已验收。</span></li><li><span className="status-badge unknown">状态未知</span><span>目前没有足够信息确认状态，进入原生会话查看。</span></li></ul>
+      <p>统一字形：转圈 = 工作中，黄点 = 需要你（等待输入 / 审批），绿点 = 空闲或已完成（看徽标文字），红点 = 失败或异常，虚线圈 = 未知。卡片、项目树、工作树行和会话标题都用这一套。</p>
+      <ul className="status-guide"><li><span className="status-badge running glyph-working glyph-tone-working">运行中</span><span>后端正在执行任务。</span></li><li><span className="status-badge waiting glyph-needs-you glyph-tone-wait">等待输入 / 审批</span><span>需要你进入会话回复或决定。</span></li><li><span className="status-badge idle glyph-idle glyph-tone-ok">空闲</span><span>当前没有执行任务；不代表工作已验收。</span></li><li><span className="status-badge idle glyph-done glyph-tone-ok">已完成</span><span>这一轮正常结束并回报成功；与空闲同色，靠文字区分。</span></li><li><span className="status-badge error glyph-failed glyph-tone-bad">失败 / 异常</span><span>启动失败、退出异常或报错；需要进入会话处理。</span></li><li><span className="status-badge unknown glyph-unknown glyph-tone-unknown">状态未知</span><span>目前没有足够信息确认状态，进入原生会话查看。</span></li></ul>
       <p>标有“估测”的状态来自终端输出。卡片上的提醒、来源说明和原生会话可帮助你判断；断线时保留最后收到的状态。</p>
       <h3>保留你的工作方式</h3><p>置顶会话始终在最前；然后是需要你处理的会话（有红点提醒的在前，等待输入、等待审批、异常都算），再是正在执行任务的，其余在后。同层默认按上次输入时间，也可改为创建时间或名称；没有输入时间时排在该层有输入记录的会话之后。有新提醒的会话显示红点，打开会话后消失。桌面左侧的会话列表用于切换会话，右侧继续会话；手机进入单会话后可返回列表。每个页面独立保存搜索和筛选，刷新后继续使用；Fork 继承上下文，原会话保留。</p>
       <h3>统一预览面板</h3><p>文件浏览、文件／Git diff 预览、随手记和网页服务都在右侧预览面板显示。顶部标签可切换或关闭，＋菜单可打开新网页；隐藏面板保留所有标签。文件固定属于打开时的工作目录，切换会话不会改变来源；随手记继续自动保存同一份笔记。</p><h3>网页服务预览</h3><p>顶栏地球图标可打开本机或局域网服务（如 <code>http://10.11.1.111:5173/</code>）。也可输入 <code>:5173</code>。本机访问时浏览器直连；公网访问时由 Dili 主机转发，普通服务需在主机允许列表中，dsh 原生界面自动处理。使用根路径绝对资源的站点可能无法完整嵌入；站点禁止嵌入时可用「新标签打开」。</p>
@@ -852,7 +855,7 @@ function SessionCard({ session, active, canFork, onOpen, onRename, onFork, onPin
         <div className="card-title-row"><button className="card-main" aria-current={active ? 'true' : undefined} aria-label={`进入 ${session.title} 的会话`} onClick={(event) => onOpen(event.currentTarget)}><h3 title={session.title}>{session.title}</h3></button></div>
         <div className="card-prompt"><p title={session.lastUserInput || preview}>{session.lastUserInput || preview}</p></div>
       </div>
-      {session.status !== 'idle' && session.status !== 'stopped' && <span className="card-state"><StatusBadge session={session} /></span>}
+      <span className="card-state"><StatusBadge session={session} /></span>
       {restart && <span className={`card-restart${session.status !== 'idle' && session.status !== 'stopped' ? ' beside-state' : ''}`}><button type="button" className="restart-chip" disabled={restart.busy} title={t('session.restartHint')} onClick={event => { event.stopPropagation(); restart.start(); }}>{restart.busy ? <LoaderCircle size={11} className="spin" /> : <RotateCcw size={11} />}{t(restart.busy ? 'session.restarting' : 'session.restart')}</button>{restart.error && <small role="alert" className="restart-error" title={restart.error}>{t('session.restartFailed', { reason: restart.error })}</small>}</span>}
     </div>
     <div className="card-activity"><time dateTime={session.lastActivity} title={new Date(session.lastActivity).toLocaleString('zh-CN')}>{relativeTime(session.lastActivity)}</time>

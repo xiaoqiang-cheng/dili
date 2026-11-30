@@ -21,7 +21,8 @@
 .topic-channel-name { overflow: hidden; flex: 1; min-width: 0; text-overflow: ellipsis; white-space: nowrap; }
 .topic-channel-pin { flex-shrink: 0; color: var(--faint); }
 .topic-channel-working { flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent); border-top-color: var(--accent); animation: glyph-spin .9s linear infinite; }
-.topic-channel-waiting { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--warning-text, #c77700); }
+.topic-channel-waiting { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--status-wait); }
+.topic-channel-waiting.bad { background: var(--status-bad); }
 .topic-channel-unread { flex-shrink: 0; min-width: 16px; height: 16px; padding: 0 5px; border-radius: 8px; background: var(--red); color: #fff; font-size: 10.5px; font-weight: 600; line-height: 16px; text-align: center; }
 @keyframes topic-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .topic-channel-working, .topic-delivery-working i { animation: none; } }
@@ -50,7 +51,10 @@
 .topic-pinned-label { display: flex; align-items: center; gap: 5px; margin-bottom: 4px; color: var(--muted); font-size: 11.5px; font-weight: 600; }
 
 .topic-channel-view .group-timeline { gap: 0; padding: 12px 0 16px; }
-.topic-channel-view .group-message, .topic-channel-view .group-message.mine, .topic-channel-view .group-live { align-self: stretch; flex-direction: row; max-width: none; gap: 12px; padding: 6px 20px 4px; text-align: left; }
+.topic-channel-view .group-message, .topic-channel-view .group-live { align-self: stretch; flex-direction: row; max-width: none; gap: 12px; padding: 6px 20px 4px; text-align: left; }
+/* Chat-like: my own messages sit on the right; bot replies, cards and system
+   notices stay left. */
+.topic-channel-view .group-message.mine { align-self: flex-end; flex-direction: row-reverse; max-width: min(78%, 760px); padding: 6px 20px 4px 20px; min-width: 0; }
 .topic-channel-view .group-message:hover, .topic-channel-view .group-message:focus-within { background: var(--hover); }
 .topic-channel-view .group-message:not(.continued) { margin-top: 10px; }
 .topic-channel-view .group-message.continued { padding-top: 1px; }
@@ -58,11 +62,16 @@
 .topic-channel-view .group-message.continued .message-heading { display: none; }
 .topic-channel-view .message-avatar { width: 34px; height: 34px; flex-shrink: 0; }
 .topic-channel-view .mine .message-avatar { background: var(--accent); }
-.topic-channel-view .message-body, .topic-channel-view .mine .message-body { flex: 1; align-items: stretch; gap: 2px; }
-.topic-channel-view .message-heading, .topic-channel-view .mine .message-heading { flex-direction: row; padding: 0; font-size: 12px; }
+.topic-channel-view .message-body { flex: 1; align-items: stretch; gap: 2px; }
+.topic-channel-view .mine .message-body { flex: 0 1 auto; align-items: flex-end; min-width: 0; }
+.topic-channel-view .message-heading { flex-direction: row; padding: 0; font-size: 12px; }
+.topic-channel-view .mine .message-heading { justify-content: flex-end; }
 .topic-channel-view .message-kind:empty { display: none; }
 .topic-channel-view .message-heading strong { color: var(--text); font-size: 14px; font-weight: 600; }
-.topic-channel-view .bubble, .topic-channel-view .mine .bubble, .topic-channel-view .kind-reply:not(.mine) .bubble, .topic-channel-view .kind-result:not(.mine) .bubble { max-width: 100%; padding: 0; border-radius: 0; background: none; color: var(--text); }
+.topic-channel-view .bubble, .topic-channel-view .kind-reply:not(.mine) .bubble, .topic-channel-view .kind-result:not(.mine) .bubble { max-width: 100%; padding: 0; border-radius: 0; background: none; color: var(--text); }
+.topic-channel-view .mine .bubble { max-width: 100%; padding: 8px 12px; border-radius: 14px 4px 14px 14px; background: var(--accent-soft); color: var(--text); overflow-wrap: anywhere; }
+.topic-channel-view .mine .bubble :where(pre, table, img), .topic-channel-view .mine .bubble .chat-markdown { max-width: 100%; }
+.topic-channel-view .mine .bubble pre { overflow-x: auto; }
 .topic-channel-view .mine .message-source-link, .topic-channel-view .mine .message-recipients button { color: var(--muted); }
 .topic-channel-view .mine .message-recipients button { color: var(--accent); }
 .topic-channel-view .group-message.failed .bubble { padding: 6px 10px; border-radius: 6px; }
@@ -144,12 +153,12 @@
 .topic-session-row { display: flex; align-items: center; }
 .topic-session-row > button:first-child { flex: 1; }
 .topic-session-state { flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
-.topic-session-state.glyph-working { background: transparent; border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent); border-top-color: var(--accent); animation: glyph-spin .9s linear infinite; }
-.topic-session-state.glyph-needs-you { background: var(--warning-text, #c77700); }
-.topic-session-state.glyph-failed { background: var(--danger, #d64545); }
-.topic-session-state.glyph-done { background: var(--success-text, #2f9e5b); }
-.topic-session-state.glyph-unknown { background: transparent; border: 1px dashed var(--faint); }
-@media (prefers-reduced-motion: reduce) { .topic-session-state.glyph-working { animation: none; } }
+.topic-session-state.glyph-tone-working { background: transparent; border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent); border-top-color: var(--accent); animation: glyph-spin .9s linear infinite; }
+.topic-session-state.glyph-tone-wait { background: var(--status-wait); }
+.topic-session-state.glyph-tone-ok { background: var(--status-ok); }
+.topic-session-state.glyph-tone-bad { background: var(--status-bad); }
+.topic-session-state.glyph-tone-unknown { background: transparent; border: 1px dashed var(--status-unknown); }
+@media (prefers-reduced-motion: reduce) { .topic-session-state.glyph-tone-working { animation: none; } }
 .topic-scratch { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line); }
 .topic-scratch p { margin: 0 8px 6px; font-size: 11.5px; color: var(--faint); }
 .topic-scratch select { max-width: 110px; margin-right: 4px; padding: 2px 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--muted); font-size: 11px; }

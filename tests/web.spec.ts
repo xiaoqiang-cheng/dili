@@ -609,7 +609,7 @@ test('new project sessions default to the project directory, while recent paths 
   });
   await page.route('**/api/groups/directory-group', route => route.fulfill({ json: { group: state.groups[0], messages: [], deliveries: [] } }));
   await page.goto('/#/groups/directory-group');
-  await page.getByRole('button', { name: '添加会话', exact: true }).first().click();
+  await page.getByRole('button', { name: '新增会话', exact: true }).first().click();
   const member = page.getByRole('dialog', { name: '添加会话' });
   await member.getByRole('button', { name: '新建 AI 会话', exact: true }).click();
   // In a project the new session works in the project directory unless told otherwise.
