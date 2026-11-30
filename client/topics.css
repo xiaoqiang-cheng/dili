@@ -151,6 +151,8 @@
 /* Project tree rows. */
 .topic-worktree-head { display: flex; align-items: center; gap: 5px; }
 .topic-session-row { display: flex; align-items: center; }
+.topic-session-row.active > button:first-child { background: var(--selected-bg); }
+.topic-session-row.active > button:first-child .topic-channel-member-name { font-weight: 700; }
 .topic-session-row > button:first-child { flex: 1; }
 .topic-session-state { flex-shrink: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
 .topic-session-state.glyph-tone-working { background: transparent; border: 2px solid color-mix(in srgb, var(--accent) 30%, transparent); border-top-color: var(--accent); animation: glyph-spin .9s linear infinite; }

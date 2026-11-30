@@ -12,7 +12,7 @@ async function seedTones(request: APIRequestContext, title: string) {
   const workspace = mkdtempSync(join(tmpdir(), 'dili-tones-'));
   const topic = await (await request.post('/api/groups', { data: { kind: 'topic', title, workspace }, headers })).json() as Group;
   const sessions: Session[] = [];
-  for (const suffix of ['空闲', '完成', '失败', '异常', '等你', '工作']) {
+  for (const suffix of ['空闲', '完成', '失败', '异常', '待输入', '等你', '工作']) {
     const response = await request.post('/api/sessions', { data: { backend: 'codex', title: `${title} ${suffix}`, cwd: workspace, groupId: topic.id, placement: 'directory' }, headers });
     expect(response.ok(), `create ${suffix}`).toBeTruthy();
     sessions.push(await response.json() as Session);
@@ -23,7 +23,8 @@ async function seedTones(request: APIRequestContext, title: string) {
   Object.assign(byTitle('完成'), { status: 'stopped', statusSource: 'process', running: false, unread: 0, report: { outcome: 'succeeded', summary: '登录页已完成', filesModified: [], followUps: [], at: new Date().toISOString() } });
   Object.assign(byTitle('失败'), { status: 'error', statusSource: 'process', running: false, unread: 0, statusDetail: '启动失败' });
   Object.assign(byTitle('异常'), { status: 'idle', statusSource: 'process', running: false, unread: 0, report: { outcome: 'failed', summary: '测试失败', filesModified: [], followUps: [], at: new Date().toISOString() } });
-  Object.assign(byTitle('等你'), { status: 'waiting_input', statusSource: 'native', running: true, unread: 0 });
+  Object.assign(byTitle('待输入'), { status: 'waiting_input', statusSource: 'native', running: false, unread: 0 });
+  Object.assign(byTitle('等你'), { status: 'waiting_approval', statusSource: 'native', running: true, unread: 0 });
   Object.assign(byTitle('工作'), { status: 'running', statusSource: 'native', running: true, unread: 0 });
   return { topic, headers, sessions, state: full, byTitle };
 }
@@ -52,8 +53,11 @@ test('status tones: idle and done are one green, error and failed report are one
   expect(fr, 'the shared failed/error tone is red').toBeGreaterThan(fg);
   expect(fr).toBeGreaterThan(fb);
 
+  const waitingInput = await color('待输入');
+  expect(waitingInput, 'a session only waiting for input is idle, so it is green').toBe(idle);
+
   const wait = await color('等你');
-  expect(wait, 'needs-you is its own yellow tone').not.toBe(idle);
+  expect(wait, 'needs-you (approval) is its own yellow tone').not.toBe(idle);
   expect(wait).not.toBe(failed);
 
   await expect(dot('工作')).toHaveCSS('animation-name', 'glyph-spin');

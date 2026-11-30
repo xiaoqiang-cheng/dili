@@ -19,8 +19,9 @@ export interface ContactQuery {
 
 const BACKEND_LABEL: Record<Backend, string> = { claude: 'Claude Code', codex: 'Codex', dsh: 'DeepSeek Harness', pi: 'Pi' };
 
-/** The agent is blocked on a person: waiting for input or approval, or failed. */
-export const attention = (session: Session) => session.status === 'waiting_input' || session.status === 'waiting_approval' || session.status === 'error';
+/** The agent is blocked on a person: waiting for an approval, or failed. A
+ *  session that is only waiting for input has finished its turn and is idle. */
+export const attention = (session: Session) => session.status === 'waiting_approval' || session.status === 'error';
 /** Red badge: blocked on a person AND not looked at since. Opening clears it. */
 export const pending = (session: Session) => attention(session) && session.unread > 0;
 

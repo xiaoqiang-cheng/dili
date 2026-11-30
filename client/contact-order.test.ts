@@ -21,13 +21,15 @@ const query = (sessions: Session[], overrides: Partial<Parameters<typeof buildCo
 test('tiers follow pinned, reminder, needs-you, running, rest', () => {
   const entries: ContactEntry[] = [
     { kind: 'session', id: 'idle', session: session('idle') },
-    { kind: 'session', id: 'waiting', session: session('waiting', { status: 'waiting_input', statusSource: 'native' }) },
+    { kind: 'session', id: 'waiting', session: session('waiting', { status: 'waiting_approval', statusSource: 'native' }) },
     { kind: 'session', id: 'running', session: session('running', { status: 'running', running: true }) },
     { kind: 'session', id: 'red', session: session('red', { status: 'waiting_approval', unread: 2 }) },
     { kind: 'session', id: 'pinned', session: session('pinned', { pinned: true }) },
   ];
   assert.deepEqual(entries.map(contactTier), [4, 2, 3, 1, 0]);
   assert.deepEqual(buildContacts(query(entries.map(entry => (entry as Extract<ContactEntry, { kind: 'session' }>).session))).map(entry => entry.id), ['pinned', 'red', 'waiting', 'running', 'idle']);
+  // A session only waiting for input is idle: no reminder tier, no red badge.
+  assert.equal(contactTier({ kind: 'session', id: 'w', session: session('w', { status: 'waiting_input', unread: 3 }) }), 4);
   // An approval or failure without a red dot still comes before a working session.
   assert.equal(contactTier({ kind: 'session', id: 'a', session: session('a', { status: 'waiting_approval' }) }), 2);
   assert.equal(contactTier({ kind: 'session', id: 'e', session: session('e', { status: 'error' }) }), 2);
